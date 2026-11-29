@@ -147,6 +147,7 @@
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
 <script src="vendor/babel.min.js"></script>
+<script src="vendor/three.min.js"></script>
 
 <script type="text/babel">
 
@@ -665,7 +666,6 @@ const RXN = [
   { r:["i2","starch"],name:"Iodine-Starch Complex",eq:"I2 + Amylose -> Deep Midnight Blue Complex",type:"indicator",anim:"fizz",color:"#1a237e",score:92,pH:7,temp:"neutral",speed:"instant",explain:"Linear polyiodide chains (I3- and I5-) slip inside the helical structure of amylose, producing an intense navy blue color!",fact:"The universal bio-test used by scientists and detectives to verify starch in food samples.",safety:"Iodine stains skin and textiles." },
   { r:["al","hcl"],name:"Aluminium in Acid",eq:"2Al + 6HCl -> 2AlCl3 + 3H2 (flammable)",type:"gas_evolution",anim:"explode",color:"#cfd8dc",score:93,pH:3,temp:"exo",speed:"fast",explain:"Hydrochloric acid strips away the protective oxide layer, triggering vigorous bubbling of explosive hydrogen gas!",fact:"Aluminium is so reactive it would decompose in air if not for a 4-nanometer self-healing oxide layer.",safety:"H2 is explosive! Keep away from open flames." },
   { r:["al","naoh"],name:"Aluminium Amphoteric Dissolution",eq:"2Al + 2NaOH + 6H2O -> 2Na[Al(OH)4] + 3H2",type:"gas_evolution",anim:"fizz",color:"#81d4fa",score:91,pH:13,temp:"exo",speed:"fast",explain:"Amphoteric metal action! Aluminium dissolves in strong base just like in acid, vigorously liberating hydrogen gas bubbles.",fact:"Commercial lye drain cleaners contain aluminium flakes to generate boiling hot gas agitation.",safety:"Caustic alkali solution." },
-  { r:["h2o2","ki"],name:"Elephant Toothpaste (Iodide Catalyst)",eq:"2H2O2 -[KI catalyst]-> 2H2O + O2 + steamy foam",type:"catalysis",anim:"explode",color:"#ffd54f",score:96,pH:7,temp:"exo",speed:"instant",explain:"Potassium iodide acts as a rapid homogeneous catalyst, releasing volcanic geysers of hot oxygen-rich foam!",fact:"The reaction produces hot water vapor and oxygen, colored yellow by temporary iodine intermediates.",safety:"Exothermic steam and foam." },
   { r:["k","i2"],needsHeat:true,name:"Potassium Iodide Synthesis",eq:"2K + I2 -[heat]-> 2KI + purple vapors",type:"synthesis",anim:"explode",color:"#ba68c8",score:95,pH:7,temp:"exo",speed:"instant",explain:"Potassium metal combines vigorously with iodine crystals amid clouds of glowing purple vapor to produce white KI crystals.",fact:"Potassium iodide is stockpiled near nuclear facilities to saturate the human thyroid against radioiodine.",safety:"Dangerous reaction! Fume hood required." },
   { r:["al","h2so4"],name:"Aluminium Sulfate Synthesis",eq:"2Al + 3H2SO4 -> Al2(SO4)3 + 3H2",type:"gas_evolution",anim:"fizz",color:"#b0bec5",score:89,pH:3,temp:"exo",speed:"medium",explain:"Aluminium dissolves in sulfuric acid forming aluminium sulfate (alum precursor) and hydrogen gas.",fact:"Aluminium sulfate is the primary coagulant used by municipal water treatment plants worldwide.",safety:"Acid vapors." },
   { r:["kno3","s"],needsHeat:true,name:"Saltpeter Sulfur Flash",eq:"2KNO3 + S -[heat]-> K2SO4 + 2NO",type:"combustion",anim:"explode",color:"#ffab00",score:92,pH:null,temp:"exo",speed:"instant",explain:"Potassium nitrate rapidly oxidizes molten sulfur with a crackling white-hot pyrotechnic flash.",fact:"Used in traditional fuse formulations and incendiary compositions.",safety:"Pyrotechnic burn hazard." },
@@ -8892,6 +8892,348 @@ function DailySpotlightBanner(props) {
 
 /* ═══ MAIN LAB CRAFT COMPONENT ═══ */
 
+/* ═══ ELECTROLAB VOLUMETRIC SMOKE, SPARKS & EXOTHERMIC FOAM CANVAS OVERLAY ═══ */
+function ElectroLabFXCanvas(props) {
+  var canvasRef = useRef(null);
+  var stateRef = useRef(props);
+  stateRef.current = props;
+
+  useEffect(function() {
+    var canvas = canvasRef.current;
+    if (!canvas) return;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // Pre-bake soft organic volumetric cloud puff sprite (reused across all smoke plumes)
+    var puffCanvas = document.createElement("canvas");
+    puffCanvas.width = 128;
+    puffCanvas.height = 128;
+    var pctx = puffCanvas.getContext("2d");
+    var puffs = [
+      { x: 64, y: 64, r: 58, a: 0.45 },
+      { x: 48, y: 56, r: 36, a: 0.35 },
+      { x: 78, y: 58, r: 34, a: 0.35 },
+      { x: 62, y: 78, r: 38, a: 0.30 }
+    ];
+    for (var i = 0; i < puffs.length; i++) {
+      var pf = puffs[i];
+      var g = pctx.createRadialGradient(pf.x, pf.y, 2, pf.x, pf.y, pf.r);
+      g.addColorStop(0, "rgba(255,255,255," + pf.a + ")");
+      g.addColorStop(0.55, "rgba(235,245,255," + (pf.a * 0.45) + ")");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      pctx.fillStyle = g;
+      pctx.beginPath();
+      pctx.arc(pf.x, pf.y, pf.r, 0, Math.PI * 2);
+      pctx.fill();
+    }
+
+    var smokeParticles = [];
+    var sparkParticles = [];
+    var foamBubbles = [];
+    var dropParticles = [];
+    var rafId = 0;
+    var lastTime = performance.now();
+    var smokeTimer = 0;
+    var sparkTimer = 0;
+    var foamTimer = 0;
+
+    function syncSize() {
+      var parent = canvas.parentElement;
+      if (!parent) return;
+      var w = parent.clientWidth || 360;
+      var h = parent.clientHeight || 450;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+    }
+    syncSize();
+    window.addEventListener("resize", syncSize);
+
+    function spawnSmoke(cx, rimY, st) {
+      if (smokeParticles.length > 52) return;
+      var tint = st.smokeTint || "255,255,255";
+      smokeParticles.push({
+        x: cx + (Math.random() - 0.5) * 86,
+        y: rimY + 12 + (Math.random() - 0.5) * 16,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -(48 + Math.random() * 58),
+        size: 38 + Math.random() * 44,
+        grow: 34 + Math.random() * 38,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 0.85,
+        life: 0,
+        maxLife: 1.7 + Math.random() * 1.4,
+        alpha: st.isSmoking ? (0.42 + Math.random() * 0.25) : 0.16,
+        tint: tint
+      });
+    }
+
+    function spawnSpark(cx, rimY, st) {
+      if (sparkParticles.length > 70) return;
+      var colors = st.isFlaming
+        ? ["#fffbeb", "#fde047", "#fb923c", "#ff3d00"]
+        : ["#e0f2fe", "#38bdf8", "#a855f7", "#fde047"];
+      var col = colors[Math.floor(Math.random() * colors.length)];
+      var angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.35;
+      var speed = 95 + Math.random() * 175;
+      sparkParticles.push({
+        x: cx + (Math.random() - 0.5) * 76,
+        y: rimY + 18 + (Math.random() - 0.5) * 18,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        r: 1.6 + Math.random() * 2.6,
+        life: 0,
+        maxLife: 0.45 + Math.random() * 0.65,
+        color: col
+      });
+    }
+
+    function spawnFoam(cx, rimY, st) {
+      if (foamBubbles.length > 42) return;
+      foamBubbles.push({
+        x: cx + (Math.random() - 0.5) * 116,
+        y: rimY + 20 + (Math.random() - 0.5) * 32,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -14 + (Math.random() - 0.4) * 26,
+        r: 7 + Math.random() * 14,
+        life: 0,
+        maxLife: 1.1 + Math.random() * 1.0,
+        glow: st.isFlaming || st.isExothermic ? "#fb923c" : (st.fluidColor || "#38bdf8")
+      });
+    }
+
+    function spawnPourDroplet(startX, startY, endX, endY, color) {
+      if (dropParticles.length > 36) return;
+      dropParticles.push({
+        x: startX, y: startY,
+        tx: endX, ty: endY,
+        progress: 0,
+        speed: 1.6 + Math.random() * 0.8,
+        color: color,
+        size: 2.5 + Math.random() * 2.5
+      });
+    }
+
+    function loop(now) {
+      rafId = requestAnimationFrame(loop);
+      if (document.hidden) { lastTime = now; return; }
+      var dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      syncSize();
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var w = canvas.width / dpr;
+      var h = canvas.height / dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      var st = stateRef.current;
+      var cx = w * 0.5;
+      // Beaker rim sits ~145px above bottom of 450px+ reaction chamber (above burner+tripod)
+      var rimY = Math.max(95, h - 332);
+
+      // 1. Dual Pouring Iridescent Streams (anchored to centered 400px test-tube rig)
+      var showPour = st.isPouring || st.running || (st.benchCount > 0 && st.pourPulse);
+      if (showPour) {
+        var leftMouthX = cx - Math.min(115, w * 0.28);
+        var leftMouthY = 72;
+        var rightMouthX = cx + Math.min(115, w * 0.28);
+        var rightMouthY = 72;
+        var targetY = rimY + 75;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        if (st.benchCount >= 1) {
+          var gL = ctx.createLinearGradient(leftMouthX, leftMouthY, cx - 18, targetY);
+          gL.addColorStop(0, st.leftColor || "#38bdf8");
+          gL.addColorStop(0.5, "#c084fc");
+          gL.addColorStop(1, "#fbbf24");
+          ctx.strokeStyle = gL;
+          ctx.lineWidth = st.running ? 4.5 : 3;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(leftMouthX, leftMouthY);
+          ctx.quadraticCurveTo(cx - 42, leftMouthY + 45, cx - 16, targetY);
+          ctx.stroke();
+          if (Math.random() < 0.45) spawnPourDroplet(leftMouthX, leftMouthY, cx - 16, targetY, st.leftColor || "#38bdf8");
+        }
+        if (st.benchCount >= 2) {
+          var gR = ctx.createLinearGradient(rightMouthX, rightMouthY, cx + 18, targetY);
+          gR.addColorStop(0, st.rightColor || "#00e5ff");
+          gR.addColorStop(0.5, "#38bdf8");
+          gR.addColorStop(1, "#f97316");
+          ctx.strokeStyle = gR;
+          ctx.lineWidth = st.running ? 4.5 : 3;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(rightMouthX, rightMouthY);
+          ctx.quadraticCurveTo(cx + 42, rightMouthY + 45, cx + 16, targetY);
+          ctx.stroke();
+          if (Math.random() < 0.45) spawnPourDroplet(rightMouthX, rightMouthY, cx + 16, targetY, st.rightColor || "#00e5ff");
+        }
+        ctx.restore();
+      }
+
+      // 2. Exothermic Radiant Rim Aura
+      if (st.isFlaming || st.isExothermic || st.running) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        var glowCol = st.isFlaming ? "255,120,20" : st.isExothermic ? "251,146,60" : "0,229,255";
+        var pulse = 0.85 + Math.sin(now * 0.008) * 0.15;
+        var aura = ctx.createRadialGradient(cx, rimY + 34, 8, cx, rimY + 34, 128 * pulse);
+        aura.addColorStop(0, "rgba(255,250,210," + (st.isFlaming ? 0.65 : 0.35) + ")");
+        aura.addColorStop(0.35, "rgba(" + glowCol + "," + (st.isFlaming ? 0.55 : 0.25) + ")");
+        aura.addColorStop(1, "rgba(" + glowCol + ",0)");
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(cx, rimY + 34, 128 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 3. Emit Particles based on Reaction State
+      smokeTimer += dt;
+      sparkTimer += dt;
+      foamTimer += dt;
+
+      var smokeRate = st.isSmoking ? 0.045 : (st.benchCount > 0 ? 0.24 : 0.45);
+      if (smokeTimer >= smokeRate) {
+        smokeTimer = 0;
+        spawnSmoke(cx, rimY, st);
+      }
+
+      if ((st.isFlaming || (st.running && st.isExothermic) || st.isPouring) && sparkTimer >= (st.isFlaming ? 0.025 : 0.06)) {
+        sparkTimer = 0;
+        spawnSpark(cx, rimY, st);
+      }
+
+      if ((st.isFlaming || (st.running && (st.isExothermic || st.isGasReaction))) && foamTimer >= 0.05) {
+        foamTimer = 0;
+        spawnFoam(cx, rimY, st);
+      }
+
+      // 4. Draw & Update Volumetric Smoke Plumes
+      for (var s = smokeParticles.length - 1; s >= 0; s--) {
+        var sp = smokeParticles[s];
+        sp.life += dt;
+        if (sp.life >= sp.maxLife) { smokeParticles.splice(s, 1); continue; }
+        var p = sp.life / sp.maxLife;
+        sp.x += (sp.vx + Math.sin(now * 0.002 + s) * 12) * dt;
+        sp.y += sp.vy * dt;
+        sp.rot += sp.vrot * dt;
+        var curSize = sp.size + sp.grow * p;
+        var fade = Math.sin(p * Math.PI) * sp.alpha;
+
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(sp.rot);
+        ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+        if (st.smokeColorHex) {
+          ctx.shadowColor = st.smokeColorHex;
+          ctx.shadowBlur = 16;
+        }
+        ctx.drawImage(puffCanvas, -curSize / 2, -curSize / 2, curSize, curSize);
+        ctx.restore();
+      }
+
+      // 5. Draw Glowing Overflowing Foam Clusters
+      for (var f = foamBubbles.length - 1; f >= 0; f--) {
+        var fb = foamBubbles[f];
+        fb.life += dt;
+        if (fb.life >= fb.maxLife) { foamBubbles.splice(f, 1); continue; }
+        var fp = fb.life / fb.maxLife;
+        fb.x += fb.vx * dt;
+        fb.y += fb.vy * dt;
+        fb.vy += 18 * dt;
+        var fr = fb.r * (0.65 + Math.sin(fp * Math.PI) * 0.55);
+        var fa = (1 - fp * fp) * 0.92;
+
+        ctx.save();
+        ctx.globalAlpha = fa;
+        var fg = ctx.createRadialGradient(fb.x - fr * 0.25, fb.y - fr * 0.25, 1, fb.x, fb.y, fr);
+        fg.addColorStop(0, "#ffffff");
+        fg.addColorStop(0.55, "#fed7aa");
+        fg.addColorStop(1, fb.glow);
+        ctx.fillStyle = fg;
+        ctx.shadowColor = fb.glow;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(fb.x, fb.y, fr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 6. Draw Additive Golden Sparks & Pour Droplets
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (var k = sparkParticles.length - 1; k >= 0; k--) {
+        var sk = sparkParticles[k];
+        sk.life += dt;
+        if (sk.life >= sk.maxLife) { sparkParticles.splice(k, 1); continue; }
+        var kp = sk.life / sk.maxLife;
+        var prevX = sk.x, prevY = sk.y;
+        sk.x += sk.vx * dt;
+        sk.y += sk.vy * dt;
+        sk.vy += 160 * dt; // gravity arc
+
+        ctx.globalAlpha = 1 - kp;
+        ctx.strokeStyle = sk.color;
+        ctx.lineWidth = sk.r * (1.2 - kp * 0.5);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(prevX, prevY);
+        ctx.lineTo(sk.x, sk.y);
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(sk.x, sk.y, sk.r * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (var d = dropParticles.length - 1; d >= 0; d--) {
+        var dp = dropParticles[d];
+        dp.progress += dp.speed * dt;
+        if (dp.progress >= 1) { dropParticles.splice(d, 1); continue; }
+        var t1 = dp.progress;
+        var inv = 1 - t1;
+        var ctrlX = (dp.x + dp.tx) * 0.5;
+        var ctrlY = dp.y + 42;
+        var dx = inv * inv * dp.x + 2 * inv * t1 * ctrlX + t1 * t1 * dp.tx;
+        var dy = inv * inv * dp.y + 2 * inv * t1 * ctrlY + t1 * t1 * dp.ty;
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = dp.color;
+        ctx.beginPath();
+        ctx.arc(dx, dy, dp.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    rafId = requestAnimationFrame(loop);
+    return function() {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", syncSize);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        pointerEvents: "none",
+        zIndex: 28
+      }}
+    />
+  );
+}
+
 /* ═══ HERO REACTION CHAMBER (Stitch Obsidian Cyber-Alchemy Ultra-Realistic Simulator) ═══ */
 function HeroReactionChamber(props) {
   var bench = props.bench;
@@ -9292,60 +9634,126 @@ function HeroReactionChamber(props) {
         </div>
       )}
 
-      {/* ── 3. EPIC 75% REACTION CHAMBER (THE HERO EXPERIENCE) ── */}
-      <div style={{ position: "relative", width: "100%", minHeight: 450, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", overflow: "hidden", padding: "10px 8px 0" }}>
+      {/* ── 3. EPIC 75% REACTION CHAMBER (THE HERO EXPERIENCE + ELECTROLAB VFX) ── */}
+      <div style={{ position: "relative", width: "100%", minHeight: 445, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", overflow: "hidden", padding: "10px 8px 6px" }}>
         
         {/* Dynamic Atmospheric Back-Glow */}
         <div style={{ position: "absolute", inset: 0, background: ambientBg, transition: "background 0.6s ease-out", pointerEvents: "none" }} />
 
-        {/* Tactical Corner HUD Overlays (Top Left) */}
-        <div style={{ position: "absolute", top: 12, left: 12, zIndex: 30, display: "flex", flexDirection: "column", gap: 6, pointerEvents: "none" }}>
-          {/* Barometer */}
-          <div style={{ background: "rgba(11,14,24,0.85)", border: "1px solid rgba(0,229,255,0.3)", borderRadius: 6, padding: "5px 8px", backdropFilter: "blur(8px)", boxShadow: "0 4px 12px rgba(0,0,0,0.5)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>
-              <span>BAROMETER</span>
-              <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#00e676" }}></span>
+        {/* Real-Time Volumetric Smoke, Sparks & Glowing Foam Canvas */}
+        <ElectroLabFXCanvas
+          isSmoking={isSmoking}
+          isFlaming={isFlaming}
+          isBoiling={isBoiling}
+          isExothermic={isExothermic}
+          isGasReaction={isGasReaction}
+          isPouring={dropKey > 0 && bench.length > 0}
+          pourPulse={bench.length > 0}
+          benchCount={bench.length}
+          leftColor={(bench[0] && bench[0].color) || "#38bdf8"}
+          rightColor={(bench[1] && bench[1].color) || "#a855f7"}
+          fluidColor={fluidColor}
+          smokeColorHex={isNO2 ? "#f97316" : isPurpleVapor ? "#c084fc" : isFlaming ? "#fbbf24" : "#38bdf8"}
+          running={running}
+        />
+
+        {/* Dual Tilted Glass Test Tubes + Reagent Formula Pills (centered rig aligned with pouring streams) */}
+        <div style={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 420, height: 110, pointerEvents: "none", zIndex: 29, display: "flex", justifyContent: "space-between", padding: "0 10px" }}>
+          {/* Left Tilted Test Tube */}
+          <div style={{ position: "relative", width: 130, height: 90 }}>
+            <div style={{
+              position: "absolute", top: 18, left: -10, width: 112, height: 24,
+              transform: "rotate(26deg)",
+              borderRadius: "12px 4px 4px 12px",
+              border: "1.5px solid rgba(125,211,252,0.65)",
+              background: "linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(56,189,248,0.14), rgba(15,23,42,0.55))",
+              boxShadow: "0 0 18px rgba(56,189,248,0.4)",
+              overflow: "hidden",
+              display: "flex", alignItems: "center", justifyContent: "flex-end", paddingRight: 6
+            }}>
+              <div style={{ width: "68%", height: "72%", borderRadius: 8, background: "linear-gradient(90deg, transparent, " + ((bench[0] && bench[0].color) || "#38bdf8") + ")", opacity: 0.85 }} />
             </div>
-            <div style={{ fontSize: 12, fontWeight: 800, color: "#00e5ff", fontFamily: "inherit" }}>
-              {pressure} atm
-            </div>
-            <div style={{ fontSize: 8, color: "#00e676", fontWeight: 700 }}>NOMINAL</div>
+            {bench[0] && (
+              <div style={{ position: "absolute", top: 64, left: 6, background: "rgba(9,13,24,0.88)", border: "1px solid " + (bench[0].color || "#38bdf8"), borderRadius: 10, padding: "4px 10px", backdropFilter: "blur(8px)", boxShadow: "0 0 14px " + (bench[0].color || "#38bdf8") + "55", textAlign: "center" }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: "#fff" }}>{bench[0].sym || bench[0].name}</div>
+                <div style={{ fontSize: 8, color: bench[0].color || "#7dd3fc", fontWeight: 700 }}>({bench[0].name})</div>
+              </div>
+            )}
           </div>
 
-          {/* Kinetics Sparkline Curve */}
-          <div style={{ background: "rgba(11,14,24,0.85)", border: "1px solid rgba(0,229,255,0.3)", borderRadius: 6, padding: "5px 8px", backdropFilter: "blur(8px)", width: 96, boxShadow: "0 4px 12px rgba(0,0,0,0.5)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 8, color: "#94a3b8", marginBottom: 2 }}>
-              <span>KINETICS</span>
-              <span style={{ color: "#00e5ff", fontWeight: 700 }}>d[P]/dt</span>
+          {/* Right Tilted Test Tube */}
+          <div style={{ position: "relative", width: 130, height: 90 }}>
+            <div style={{
+              position: "absolute", top: 18, right: -10, width: 112, height: 24,
+              transform: "rotate(-26deg)",
+              borderRadius: "4px 12px 12px 4px",
+              border: "1.5px solid rgba(192,132,252,0.65)",
+              background: "linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(168,85,247,0.14), rgba(15,23,42,0.55))",
+              boxShadow: "0 0 18px rgba(168,85,247,0.4)",
+              overflow: "hidden",
+              display: "flex", alignItems: "center", justifyContent: "flex-start", paddingLeft: 6
+            }}>
+              <div style={{ width: "68%", height: "72%", borderRadius: 8, background: "linear-gradient(-90deg, transparent, " + ((bench[1] && bench[1].color) || "#a855f7") + ")", opacity: 0.85 }} />
             </div>
-            <svg viewBox="0 0 80 22" style={{ width: "100%", height: 22, overflow: "visible" }}>
-              <path d="M0,18 Q20,16 35,10 T55,5 T80,2" fill="none" stroke="#00e5ff" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="80" cy="2" r="2.5" fill="#c3f5ff" />
-            </svg>
+            {bench[1] && (
+              <div style={{ position: "absolute", top: 64, right: 6, background: "rgba(9,13,24,0.88)", border: "1px solid " + (bench[1].color || "#a855f7"), borderRadius: 10, padding: "4px 10px", backdropFilter: "blur(8px)", boxShadow: "0 0 14px " + (bench[1].color || "#a855f7") + "55", textAlign: "center" }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: "#fff" }}>{bench[1].sym || bench[1].name}</div>
+                <div style={{ fontSize: 8, color: bench[1].color || "#d8b4fe", fontWeight: 700 }}>({bench[1].name})</div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Tactical Corner HUD Overlays (Top Right) */}
-        <div style={{ position: "absolute", top: 12, right: 12, zIndex: 30, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, pointerEvents: "none" }}>
-          {/* Surge Enthalpy ΔH */}
-          <div style={{ background: "rgba(11,14,24,0.85)", border: "1px solid rgba(255,23,68,0.35)", borderRadius: 6, padding: "5px 8px", backdropFilter: "blur(8px)", textAlign: "right", boxShadow: "0 4px 12px rgba(0,0,0,0.5)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 5, fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>
-              <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#ff1744" }}></span>
-              <span>SURGE ΔH</span>
-            </div>
-            <div style={{ fontSize: 12, fontWeight: 800, color: result && result.temp === "exo" ? "#ff5252" : "#c3f5ff", fontFamily: "inherit" }}>
-              {enthalpyText}
-            </div>
-            <div style={{ fontSize: 8, color: result && result.temp === "exo" ? "#ff8a80" : "#80d8ff", fontWeight: 700 }}>
-              {enthalpyBadge}
+        {/* Tactical Corner HUD Overlays (Left — Reaction Type & Gas Evolved / Barometer) */}
+        <div style={{ position: "absolute", top: 108, left: 8, zIndex: 32, display: "flex", flexDirection: "column", gap: 6, pointerEvents: "none" }}>
+          <div style={{ background: "rgba(11,14,24,0.86)", border: "1px solid rgba(245,158,11,0.45)", borderRadius: 10, padding: "5px 9px", backdropFilter: "blur(10px)", boxShadow: "0 0 14px rgba(245,158,11,0.2)" }}>
+            <div style={{ fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>🌡️ Reaction Type</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: enthalpyBadge === "EXOTHERMIC" ? "#fbbf24" : enthalpyBadge === "ENDOTHERMIC" ? "#38bdf8" : "#00e676" }}>
+              {enthalpyBadge === "NOMINAL" ? "Ready" : enthalpyBadge}
             </div>
           </div>
 
-          {/* Reaction Extent % */}
-          <div style={{ background: "rgba(11,14,24,0.85)", border: "1px solid rgba(0,230,118,0.35)", borderRadius: 6, padding: "5px 8px", backdropFilter: "blur(8px)", textAlign: "right", boxShadow: "0 4px 12px rgba(0,0,0,0.5)" }}>
-            <div style={{ fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>REACTION EXTENT</div>
-            <div style={{ fontSize: 12, fontWeight: 800, color: "#00e676", letterSpacing: "0.06em", fontFamily: "inherit" }}>
-              [{reactionExtent}]
+          <div style={{ background: "rgba(11,14,24,0.86)", border: "1px solid rgba(0,229,255,0.42)", borderRadius: 10, padding: "5px 9px", backdropFilter: "blur(10px)", boxShadow: "0 0 14px rgba(0,229,255,0.18)" }}>
+            <div style={{ fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>⚗️ Pressure / Extent</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: "#e2e8f0" }}>
+              {pressure} atm · <span style={{ color: "#00e676" }}>{reactionExtent}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Tactical Corner HUD Overlays (Right — Heat ΔH Semicircular Gauge & Temperature) */}
+        <div style={{ position: "absolute", top: 108, right: 8, zIndex: 32, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, pointerEvents: "none" }}>
+          {/* Heat (ΔH) Semicircle Gauge */}
+          <div style={{ background: "rgba(11,14,24,0.88)", border: "1px solid rgba(249,115,22,0.5)", borderRadius: 10, padding: "5px 9px", backdropFilter: "blur(10px)", textAlign: "center", boxShadow: "0 0 16px rgba(249,115,22,0.22)", width: 106 }}>
+            <div style={{ fontSize: 8, color: "#fdba74", fontWeight: 800, marginBottom: 2 }}>🔥 Heat (ΔH)</div>
+            <svg viewBox="0 0 100 54" style={{ width: 86, height: 42, display: "block", margin: "0 auto" }}>
+              <path d="M 12 48 A 38 38 0 0 1 88 48" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="8" strokeLinecap="round" />
+              <path d="M 12 48 A 38 38 0 0 1 42 12" fill="none" stroke="#84cc16" strokeWidth="8" strokeLinecap="round" />
+              <path d="M 42 12 A 38 38 0 0 1 70 16" fill="none" stroke="#f59e0b" strokeWidth="8" strokeLinecap="round" />
+              <path d="M 70 16 A 38 38 0 0 1 88 48" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
+              {(function() {
+                var pct = Math.max(0.08, Math.min(0.95, (currentTemp - 10) / 145));
+                var ang = Math.PI - pct * Math.PI;
+                var nx = 50 + Math.cos(ang) * 32;
+                var ny = 48 - Math.sin(ang) * 32;
+                return (
+                  <g>
+                    <line x1="50" y1="48" x2={nx} y2={ny} stroke="#fde047" strokeWidth="2.5" strokeLinecap="round" />
+                    <circle cx="50" cy="48" r="4" fill="#fff" />
+                  </g>
+                );
+              })()}
+            </svg>
+            <div style={{ fontSize: 10, fontWeight: 900, color: result && result.temp === "exo" ? "#fbbf24" : "#38bdf8", marginTop: -2 }}>
+              {enthalpyText}
+            </div>
+          </div>
+
+          {/* Temperature Live Card */}
+          <div style={{ background: "rgba(11,14,24,0.88)", border: "1px solid rgba(56,189,248,0.45)", borderRadius: 10, padding: "4px 9px", backdropFilter: "blur(10px)", textAlign: "right", boxShadow: "0 0 14px rgba(56,189,248,0.18)" }}>
+            <div style={{ fontSize: 8, color: "#94a3b8", fontWeight: 700 }}>🌡️ Temperature</div>
+            <div style={{ fontSize: 13, fontWeight: 900, color: currentTemp > 65 ? "#fb923c" : "#38bdf8" }}>
+              {currentTemp.toFixed(1)} °C
             </div>
           </div>
         </div>
@@ -9578,6 +9986,15 @@ function HeroReactionChamber(props) {
             </div>
           </div>
 
+          {/* Glowing ElectroLab Live Equation Pill */}
+          {(rxnEq || bench.length > 0) && (
+            <div style={{ marginTop: 4, marginBottom: 2, padding: "6px 14px", borderRadius: 16, background: "rgba(8,14,28,0.9)", border: "1.5px solid rgba(0,229,255,0.65)", boxShadow: "0 0 18px rgba(0,229,255,0.28)", backdropFilter: "blur(10px)", maxWidth: "96%", textAlign: "center" }}>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "#f8fafc", letterSpacing: "0.03em" }}>
+                {rxnEq ? rxnEq : bench.map(function(b){ return b.sym || b.name; }).join(" + ") + " → ?"}
+              </span>
+            </div>
+          )}
+
         </div>
 
       </div>
@@ -9720,8 +10137,1828 @@ function HeroReactionChamber(props) {
         </div>
       )}
 
-      
+    </div>
+  );
+}
 
+/* ═══════════════════════════════════════════════════════════════════════
+   REAL-LIFE 3D CHEMISTRY LAB (THREE.JS + MULTI-REACTANT + DAILY SCIENCE)
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const REAL_LIFE_ITEMS = [
+  { id:"lemon", name:"Lemon", formula:"C₆H₈O₇", label:"Lemon Juice", color:"#fde047", icon:"🍋", tag:"Kitchen" },
+  { id:"vinegar", name:"Vinegar", formula:"CH₃COOH", label:"White Vinegar", color:"#fef08a", icon:"🍶", tag:"Kitchen" },
+  { id:"baking_soda", name:"Baking Soda", formula:"NaHCO₃", label:"Baking Soda", color:"#e2e8f0", icon:"🧂", tag:"Kitchen" },
+  { id:"milk", name:"Milk", formula:"Casein+H₂O", label:"Fresh Milk", color:"#f8fafc", icon:"🥛", tag:"Kitchen" },
+  { id:"haldi", name:"Haldi", formula:"Curcumin", label:"Turmeric Powder", color:"#f59e0b", icon:"🟡", tag:"Indicator" },
+  { id:"cabbage", name:"Red Cabbage", formula:"Anthocyanin", label:"Cabbage Extract", color:"#9333ea", icon:"🥬", tag:"Indicator" },
+  { id:"tea", name:"Black Tea", formula:"Tannins", label:"Brewed Tea", color:"#78350f", icon:"🍵", tag:"Kitchen" },
+  { id:"sugar", name:"Sugar", formula:"C₁₂H₂₂O₁₁", label:"Sugar Syrup", color:"#e2e8f0", icon:"🧊", tag:"Kitchen" },
+  { id:"yeast", name:"Yeast", formula:"Bio-Enzyme", label:"Active Yeast", color:"#d6d3d1", icon:"🍞", tag:"Kitchen" },
+  { id:"oil", name:"Cooking Oil", formula:"Triglyceride", label:"Vegetable Oil", color:"#fbbf24", icon:"🫒", tag:"Kitchen" },
+  { id:"nacl", name:"Salt", formula:"NaCl", label:"Table Salt", color:"#f1f5f9", icon:"🧂", tag:"Kitchen" },
+
+  { id:"bleach", name:"Bleach", formula:"NaClO", label:"Household Bleach", color:"#bae6fd", icon:"🧴", tag:"Home" },
+  { id:"hcl", name:"Acid (HCl)", formula:"HCl", label:"Toilet / Lab Acid", color:"#f87171", icon:"🧪", tag:"Lab" },
+  { id:"nh3", name:"Glass Clean", formula:"NH₃", label:"Ammonia Cleaner", color:"#67e8f9", icon:"🪟", tag:"Home" },
+  { id:"dish_soap", name:"Dish Soap", formula:"Surfactant", label:"Liquid Dish Soap", color:"#ec4899", icon:"🧼", tag:"Home" },
+  { id:"antacid", name:"Antacid", formula:"Mg(OH)₂", label:"Antacid / ENO", color:"#e0f2fe", icon:"💊", tag:"Home" },
+  { id:"alum", name:"Fitkari", formula:"KAl(SO₄)₂", label:"Alum Crystal", color:"#cbd5e1", icon:"💎", tag:"Home" },
+  { id:"muddy_water", name:"Dirty Water", formula:"H₂O + Clay", label:"Muddy Water", color:"#92400e", icon:"🌊", tag:"Home" },
+  { id:"h2o", name:"Water", formula:"H₂O", label:"Pure Water", color:"#38bdf8", icon:"💧", tag:"Home" },
+
+  { id:"h2o2", name:"Peroxide", formula:"H₂O₂", label:"Hydrogen Peroxide", color:"#22d3ee", icon:"🫧", tag:"Lab" },
+  { id:"ki", name:"KI Catalyst", formula:"KI", label:"Potassium Iodide", color:"#facc15", icon:"⚗️", tag:"Lab" },
+  { id:"naoh", name:"Lye (NaOH)", formula:"NaOH", label:"Caustic Soda", color:"#60a5fa", icon:"🔵", tag:"Lab" },
+  { id:"nh4cl", name:"NH₄Cl", formula:"NH₄Cl", label:"Ammonium Chloride", color:"#67e8f9", icon:"❄️", tag:"Lab" },
+  { id:"i2", name:"Iodine", formula:"I₂", label:"Iodine Tincture", color:"#a855f7", icon:"🟣", tag:"Indicator" },
+  { id:"phenol", name:"Phenolphth.", formula:"C₂₀H₁₄O₄", label:"Phenolphthalein", color:"#f472b6", icon:"🩷", tag:"Indicator" },
+  { id:"cuso4", name:"CuSO₄", formula:"CuSO₄", label:"Copper Sulfate", color:"#2563eb", icon:"💠", tag:"Lab" },
+  { id:"caco3", name:"Marble", formula:"CaCO₃", label:"Marble / Chalk", color:"#e2e8f0", icon:"🪨", tag:"Lab" },
+  { id:"h2so4", name:"Acid Rain", formula:"H₂SO₄", label:"Sulfuric Acid", color:"#ef4444", icon:"⚠️", tag:"Lab" },
+
+  { id:"al", name:"Aluminium", formula:"Al", label:"Aluminium Foil", color:"#94a3b8", icon:"🛡️", tag:"Metal" },
+  { id:"cu", name:"Copper", formula:"Cu", label:"Copper Wire", color:"#ea580c", icon:"🔌", tag:"Metal" },
+  { id:"zn", name:"Zinc", formula:"Zn", label:"Zinc Strip", color:"#64748b", icon:"⚙️", tag:"Metal" },
+  { id:"fe", name:"Rusty Iron", formula:"Fe₂O₃/Fe", label:"Rusty Nail", color:"#b45309", icon:"🔩", tag:"Metal" }
+];
+
+const REAL_LIFE_MODES = [
+  { id:"all", label:"All", icon:"🔬", desc:"All 27 real-life experiments" },
+  { id:"kitchen", label:"Ghar Ka Lab", icon:"🏠", desc:"Kitchen, Food Purity & Natural Indicators" },
+  { id:"safety", label:"Home Safety", icon:"⚠️", desc:"Never-Mix Hazards & Everyday Fixes" },
+  { id:"craft", label:"Craft & Electro", icon:"⚡", desc:"Soap, Battery, Fitkari & 3D Electrolysis" }
+];
+
+const REAL_LIFE_RXNS = [
+  {
+    id:"haldi_base", r:["haldi","naoh"], mode:"kitchen",
+    name:"Turmeric Natural pH Test", nameHi:"हल्दी बेस टेस्ट (साबुन से लाल रंग)",
+    eq:"Curcumin (Yellow) + OH⁻ → Anionic Curcumin (Crimson Red)",
+    category:"Natural Indicator", anim:"color_shift", color:"#dc2626", pH:12.5, tempDelta:2,
+    explain:"Curcumin in turmeric shifts its conjugated molecular structure in alkaline solutions, turning bright crimson red!",
+    explainHi:"हल्दी में मौजूद Curcumin क्षार (Soap/Base) के संपर्क में आते ही अपनी संरचना बदलकर गहरा लाल हो जाता है।",
+    realLife:"That's why washing a turmeric curry stain with alkaline soap turns the yellow spot bright red!",
+    realLifeHi:"इसी वजह से कपड़ों पर लगे हल्दी के दाग पर साबुन रगड़ने से वह लाल हो जाता है!",
+    safety:"safe", safetyNote:"Safe natural indicator demo.", safetyNoteHi:"बिल्कुल सुरक्षित घरेलू प्रयोग।"
+  },
+  {
+    id:"haldi_reversal", r:["haldi","naoh","lemon"], mode:"kitchen",
+    name:"3-Part Haldi Stain Reversal!", nameHi:"हल्दी का लाल दाग वापस पीला!",
+    eq:"Red Curcumin⁻ + H⁺ (Citric Acid) → Yellow Curcumin",
+    category:"3-Part Acid-Base", anim:"color_shift", color:"#facc15", pH:4.2, tempDelta:1,
+    explain:"Adding lemon juice neutralizes the base and protonates curcumin back into its original golden-yellow form!",
+    explainHi:"नींबू का एसिड बेस को न्यूट्रलाइज़ कर देता है और लाल हुआ हल्दी वापस अपने पीले रंग में लौट आता है!",
+    realLife:"Real laundry hack: rub lemon juice or vinegar on a soap-reddened haldi stain before rinsing!",
+    realLifeHi:"असली घरेलू टिप: साबुन से लाल हुए हल्दी के दाग पर नींबू रगड़ने से रंग तुरंत वापस हल्का हो जाता है।",
+    safety:"safe", safetyNote:"3-part reversible pH chemistry.", safetyNoteHi:"3 चीजों का सुरक्षित रिवर्सिबल टेस्ट।"
+  },
+  {
+    id:"haldi_adulteration", r:["haldi","hcl"], mode:"kitchen",
+    name:"Turmeric Metanil Yellow Purity Check", nameHi:"हल्दी में मिलावट जांच टेस्ट",
+    eq:"Pure Haldi + HCl → Yellow | Metanil Yellow + HCl → Magenta",
+    category:"Food Adulteration", anim:"color_shift", color:"#eab308", pH:1.5, tempDelta:0,
+    explain:"Pure turmeric stays yellow with a few drops of HCl. If adulterated with toxic Metanil Yellow dye, it flashes violet-magenta!",
+    explainHi:"असली हल्दी में HCl डालने पर रंग पीला ही रहता है; अगर नकली Metanil Yellow की मिलावट हो तो तुरंत बैंगनी-गुलाबी हो जाता है!",
+    realLife:"FSSAI-recommended household food safety screening test for loose turmeric powder.",
+    realLifeHi:"FSSAI द्वारा सुझाया गया हल्दी की शुद्धता जांचने का असली तरीका।",
+    safety:"caution", safetyNote:"Handle HCl carefully with dropper.", safetyNoteHi:"एसिड केवल ड्रॉपर से सावधानी से डालें।"
+  },
+  {
+    id:"cabbage_acid", r:["cabbage","lemon"], mode:"kitchen",
+    name:"Red Cabbage Acid Rainbow", nameHi:"लाल पत्तागोभी एसिड टेस्ट",
+    eq:"Anthocyanin (Purple) + H⁺ → Flavylium Cation (Ruby Pink)",
+    category:"Natural Indicator", anim:"color_shift", color:"#f43f5e", pH:2.6, tempDelta:0,
+    explain:"Red cabbage contains anthocyanin pigment which turns vivid ruby pink/red when mixed with acidic lemon juice.",
+    explainHi:"लाल पत्तागोभी का Anthocyanin रंग नींबू जैसे एसिड में तुरंत चमकीला गुलाबी-लाल हो जाता है।",
+    realLife:"You can boil red cabbage at home to make a free full-spectrum pH paper for testing drinks and soil!",
+    realLifeHi:"घर पर लाल पत्तागोभी उबालकर आप खुद का फ्री pH इंडिकेटर बना सकते हैं!",
+    safety:"safe", safetyNote:"100% food-safe science.", safetyNoteHi:"100% सुरक्षित किचन एक्सपेरिमेंट।"
+  },
+  {
+    id:"cabbage_base", r:["cabbage","baking_soda"], mode:"kitchen",
+    name:"Red Cabbage Alkaline Emerald", nameHi:"पत्तागोभी बेकिंग सोडा से हरी!",
+    eq:"Anthocyanin (Purple) + HCO₃⁻ → Quinonoidal Base (Teal-Green)",
+    category:"Natural Indicator", anim:"color_shift", color:"#10b981", pH:8.8, tempDelta:0,
+    explain:"In mild bases like baking soda, anthocyanin shifts from purple to stunning emerald teal-green!",
+    explainHi:"बेकिंग सोडा जैसे हल्के बेस में पत्तागोभी का रस बैंगनी से बदलकर चमकीला हरा-नीला हो जाता है!",
+    realLife:"Chefs use baking soda & red cabbage pH shifts to naturally color frostings and mocktails.",
+    realLifeHi:"शेफ और फूड साइंटिस्ट इसी pH बदलाव से नेचुरल फूड कलर बनाते हैं।",
+    safety:"safe", safetyNote:"Safe kitchen chemistry.", safetyNoteHi:"पूरी तरह सुरक्षित।"
+  },
+  {
+    id:"milk_starch", r:["milk","i2"], mode:"kitchen",
+    name:"Milk Starch Adulteration Test", nameHi:"दूध में स्टार्च मिलावट जांच",
+    eq:"Amylose (Starch) + I₂ → Deep Blue-Black Triiodide Complex",
+    category:"Food Adulteration", anim:"color_shift", color:"#1e1b4b", pH:6.7, tempDelta:0,
+    explain:"Pure milk turns brownish with iodine. If starch/maida was added to thicken fake milk, it snaps to deep blue-black!",
+    explainHi:"असली दूध आयोडीन से हल्का भूरा रहता है, लेकिन अगर दूध या खोये में स्टार्च/मैदा मिलाया गया है तो वह गहरा नीला-काला हो जाता है!",
+    realLife:"Used across India to test adulterated milk, khoya, and paneer in under 5 seconds.",
+    realLifeHi:"भारत में दूध, पनीर और खोये में स्टार्च की मिलावट पकड़ने का सबसे तेज़ असली टेस्ट!",
+    safety:"caution", safetyNote:"Do not drink milk after adding iodine.", safetyNoteHi:"आयोडीन मिला दूध पिएं नहीं।"
+  },
+  {
+    id:"milk_paneer", r:["milk","lemon"], needsHeat:true, mode:"kitchen",
+    name:"Homemade Paneer (Casein Curdling)", nameHi:"दूध से पनीर बनना (Casein Curdling)",
+    eq:"Casein Micelles + Citric Acid + Heat → Solid Curds + Whey",
+    category:"Food Science", anim:"curdle", color:"#fef9c3", pH:4.6, tempDelta:60,
+    explain:"Heat unfolds milk proteins and citric acid drops the pH to 4.6 (isoelectric point), causing casein curds to separate from clear whey!",
+    explainHi:"गर्म करने और नींबू के एसिड से दूध का pH 4.6 पर आ जाता है, जिससे Casein प्रोटीन आपस में जुड़कर पनीर बन जाता है और पानी अलग हो जाता है।",
+    realLife:"Exact dairy science behind making fresh paneer, ricotta cheese, and chhena for rasgulla!",
+    realLifeHi:"रसगुल्ले का छेना और घर का ताज़ा पनीर इसी केमिस्ट्री से बनता है!",
+    safety:"safe", safetyNote:"Hot vessel during heating.", safetyNoteHi:"गर्म बीकर का ध्यान रखें।"
+  },
+  {
+    id:"tea_lemon", r:["tea","lemon"], mode:"kitchen",
+    name:"Lemon Tea Golden Lightening", nameHi:"नींबू चाय का रंग हल्का होना",
+    eq:"Thearubigins (Dark) + H⁺ → Protonated Light Amber Form",
+    category:"Kitchen Equilibrium", anim:"color_shift", color:"#f59e0b", pH:3.5, tempDelta:0,
+    explain:"Black tea pigments (thearubigins) act like weak acid indicators—citric acid shifts them from dark brown to bright amber!",
+    explainHi:"काली चाय के Tannins/Thearubigins खुद एक pH इंडिकेटर हैं; नींबू डालते ही वे गहरे भूरे से सुनहरे रंग में बदल जाते हैं।",
+    realLife:"Every cup of Nimbu Chai demonstrates reversible Le Chatelier's acid-base equilibrium!",
+    realLifeHi:"हर नींबू चाय के कप में यही केमिकल इक्विलिब्रियम लाइव दिखता है!",
+    safety:"safe", safetyNote:"Food-safe reaction.", safetyNoteHi:"सुरक्षित घरेलू प्रयोग।"
+  },
+  {
+    id:"nimbu_soda", r:["baking_soda","lemon"], mode:"kitchen",
+    name:"Instant Fizzy Nimbu Soda", nameHi:"इंस्टेंट नींबू सोडा (CO₂ झाग)",
+    eq:"3NaHCO₃ + C₆H₈O₇ → Na₃C₆H₅O₇ + 3H₂O + 3CO₂↑",
+    category:"Gas Evolution", anim:"fizz", color:"#fef08a", pH:6.1, tempDelta:-4,
+    explain:"Citric acid reacts rapidly with sodium bicarbonate releasing refreshing CO₂ gas bubbles while slightly cooling the drink!",
+    explainHi:"नींबू का सिट्रिक एसिड बेकिंग सोडा से मिलकर तुरंत CO₂ गैस के बुलबुले बनाता है और घोल को हल्का ठंडा भी करता है।",
+    realLife:"Exact reaction behind fizzy bath bombs, ENO/antacid fizz, and homemade soda!",
+    realLifeHi:"बाथ बॉम्ब और झटपट सोडा ड्रिंक इसी रिएक्शन से बनते हैं!",
+    safety:"safe", safetyNote:"Safe effervescent reaction.", safetyNoteHi:"पूरी तरह सुरक्षित।"
+  },
+  {
+    id:"kitchen_volcano", r:["vinegar","baking_soda","dish_soap"], mode:"kitchen",
+    name:"3-Part Kitchen Foam Volcano!", nameHi:"3-चीजों वाला किचन फोम ज्वालामुखी!",
+    eq:"CH₃COOH + NaHCO₃ + Soap → Trapped CO₂ Foam Eruption",
+    category:"3-Part Eruption", anim:"foam_erupt", color:"#f472b6", pH:6.0, tempDelta:-3,
+    explain:"Vinegar + Baking Soda creates CO₂ gas while Dish Soap lowers surface tension to trap every bubble into rising lava foam!",
+    explainHi:"सिरका और बेकिंग सोडा CO₂ गैस बनाते हैं और डिश सोप उस गैस को फंसाकर झाग का ज्वालामुखी खड़ा कर देता है!",
+    realLife:"Favorite science-fair volcano and eco-friendly drain foaming cleaner!",
+    realLifeHi:"स्कूल साइंस प्रोजेक्ट और सिंक साफ करने का शानदार नेचुरल तरीका!",
+    safety:"safe", safetyNote:"Messy foam! Use a tray.", safetyNoteHi:"झाग बाहर आ सकता है, सुरक्षित प्रयोग।"
+  },
+  {
+    id:"yeast_ferment", r:["yeast","sugar","h2o"], needsHeat:true, mode:"kitchen",
+    name:"3-Part Bread & Bio Fermentation", nameHi:"खमीर (Yeast) से ब्रेड/भटूरा फूलना",
+    eq:"C₆H₁₂O₆ -[Yeast, 38°C]-> 2C₂H₅OH + 2CO₂↑",
+    category:"3-Part Biochemistry", anim:"fizz", color:"#fde68a", pH:5.5, tempDelta:15,
+    explain:"Warm water wakes up yeast enzymes which digest sugar into ethanol and CO₂ bubbles—making dough rise soft and fluffy!",
+    explainHi:"गुनगुने पानी में खमीर (Yeast) चीनी को पचाकर CO₂ गैस बनाता है, जिससे ब्रेड, पिज़्ज़ा बेस और भटूरे का आटा फूल जाता है!",
+    realLife:"Used in bakeries, idli/dosa/naan fermentation, and industrial biofuel production.",
+    realLifeHi:"बेकरी ब्रेड, नान और बायो-एथेनॉल फ्यूल बनाने की असली प्रक्रिया!",
+    safety:"safe", safetyNote:"Keep warm (not boiling) for live yeast.", safetyNoteHi:"हल्की आंच पर बढ़िया काम करता है।"
+  },
+  {
+    id:"bleach_hcl_danger", r:["bleach","hcl"], mode:"safety",
+    name:"DANGER: Bleach + Acid = Chlorine Gas!", nameHi:"खतरा! ब्लीच + एसिड = जहरीली क्लोरीन गैस!",
+    eq:"NaClO + 2HCl → NaCl + H₂O + Cl₂↑ (TOXIC GAS)",
+    category:"Household Hazard", anim:"gas_toxic", color:"#bef264", pH:2.0, tempDelta:14,
+    explain:"NEVER mix bleach with toilet acid cleaner! It instantly liberates choking green-yellow chlorine gas that burns eyes and lungs.",
+    explainHi:"कभी भी ब्लीच (आला/हाइपो) और टॉयलेट एसिड को न मिलाएं! तुरंत जहरीली पीली-हरी क्लोरीन गैस निकलती है जो फेफड़ों को नुकसान पहुंचाती है।",
+    realLife:"Leading cause of accidental household chemical poisoning worldwide. Always rinse thoroughly between cleaners!",
+    realLifeHi:"घर में सफाई के दौरान होने वाली सबसे खतरनाक गलती! दोनों को कभी एक साथ इस्तेमाल न करें।",
+    safety:"danger", safetyNote:"EXTREME HAZARD: Never mix in real life!", safetyNoteHi:"असली जीवन में कभी न मिलाएं — जानलेवा धुआं!"
+  },
+  {
+    id:"bleach_nh3_danger", r:["bleach","nh3"], mode:"safety",
+    name:"DANGER: Bleach + Ammonia = Chloramine!", nameHi:"खतरा! ब्लीच + ग्लास क्लीनर = क्लोरामीन गैस!",
+    eq:"NaClO + NH₃ → NaOH + NH₂Cl↑ (Toxic Chloramine)",
+    category:"Household Hazard", anim:"gas_toxic", color:"#a3e635", pH:11.0, tempDelta:10,
+    explain:"Mixing bleach with ammonia glass cleaner forms toxic chloramine vapors causing chest pain, coughing, and severe airway irritation.",
+    explainHi:"ब्लीच और अमोनिया (ग्लास क्लीनर) मिलाने से Chloramine नामक जहरीली गैस बनती है जिससे सांस लेने में गंभीर तकलीफ होती है।",
+    realLife:"Always check cleaner labels—never combine chlorine bleach with glass or bathroom ammonia sprays.",
+    realLifeHi:"सफाई करते समय अलग-अलग केमिकल स्प्रे कभी आपस में न मिलाएं।",
+    safety:"danger", safetyNote:"TOXIC FUMES: Evacuate & ventilate if mixed!", safetyNoteHi:"बेहद जहरीला धुआं — तुरंत खुली हवा में जाएं!"
+  },
+  {
+    id:"bleach_vinegar_danger", r:["bleach","vinegar"], mode:"safety",
+    name:"DANGER: Bleach + Vinegar = Chlorine Vapor!", nameHi:"खतरा! ब्लीच + सिरका = क्लोरीन धुआं!",
+    eq:"NaClO + CH₃COOH → HClO → Cl₂↑ + H₂O",
+    category:"Household Hazard", anim:"gas_toxic", color:"#d9f99d", pH:4.0, tempDelta:8,
+    explain:"Even mild kitchen vinegar lowers bleach pH enough to convert hypochlorite into toxic chlorine gas!",
+    explainHi:"सिरका हल्का एसिड होने के बावजूद ब्लीच के साथ मिलकर खतरनाक क्लोरीन गैस छोड़ता है।",
+    realLife:"Never add vinegar to bleach laundry loads thinking it boosts whitening—it releases toxic gas.",
+    realLifeHi:"कपड़े धोते समय ब्लीच में कभी सिरका न डालें!",
+    safety:"danger", safetyNote:"TOXIC GAS WARNING: Do not mix!", safetyNoteHi:"खतरनाक धुआं — न मिलाएं!"
+  },
+  {
+    id:"drain_cleaner_3", r:["al","naoh","h2o"], mode:"safety",
+    name:"3-Part Drain Opener Exotherm", nameHi:"ड्रेन क्लीनर (नाली खोलने वाला रिएक्शन)",
+    eq:"2Al + 2NaOH + 6H₂O → 2Na[Al(OH)₄] + 3H₂↑ + Heat",
+    category:"3-Part Household", anim:"fizz", color:"#7dd3fc", pH:13.5, tempDelta:48,
+    explain:"Commercial drain cleaners mix caustic soda pellets and aluminium flakes; water triggers intense heat + H₂ gas to melt grease clogs!",
+    explainHi:"बाजार के ड्रेन क्लीनर में कास्टिक सोडा और एल्युमिनियम होता है; पानी पड़ते ही तेज गर्मी और हाइड्रोजन गैस बनती है जो जमी चिकनाई को पिघला देती है।",
+    realLife:"Explains why drain opener powder gets boiling hot in sinks—keep faces away & never use a plunger right after!",
+    realLifeHi:"इसलिए नाली क्लीनर डालने पर पाइप बहुत गर्म हो जाता है — चेहरे को दूर रखें!",
+    safety:"caution", safetyNote:"Flammable H₂ gas & caustic heat.", safetyNoteHi:"गर्म और ज्वलनशील H₂ गैस से सावधान।"
+  },
+  {
+    id:"stomach_antacid", r:["hcl","antacid"], mode:"safety",
+    name:"Stomach Acidity Relief", nameHi:"पेट की एसिडिटी और एंटासिड (Relief)",
+    eq:"2HCl + Mg(OH)₂ → MgCl₂ + 2H₂O",
+    category:"Health & Body", anim:"clean_clear", color:"#bae6fd", pH:6.8, tempDelta:5,
+    explain:"Excess stomach HCl (pH 1.5) is gently neutralized by weak base Magnesium Hydroxide (Milk of Magnesia), bringing pH safely near 7!",
+    explainHi:"पेट में बढ़े हुए HCl एसिड को एंटासिड (Mg(OH)₂) धीरे से न्यूट्रलाइज़ करके pH को सुरक्षित स्तर (6.8) पर ले आता है।",
+    realLife:"How Digene, Gelusil, and Milk of Magnesia stop heartburn within minutes without burning the stomach.",
+    realLifeHi:"Digene/Gelusil जैसी दवाएं बिल्कुल इसी केमिस्ट्री से जलन शांत करती हैं!",
+    safety:"safe", safetyNote:"Medical neutralization.", safetyNoteHi:"सुरक्षित मेडिकल रिएक्शन।"
+  },
+  {
+    id:"rust_removal", r:["fe","vinegar"], mode:"safety",
+    name:"Natural Household Rust Removal", nameHi:"सिरके से लोहे का जंग साफ करना",
+    eq:"Fe₂O₃ + 6CH₃COOH → 2Fe(CH₃COO)₃ + 3H₂O",
+    category:"Everyday Fix", anim:"fizz", color:"#d97706", pH:4.2, tempDelta:2,
+    explain:"Acetic acid chelates and dissolves stubborn iron(III) oxide rust off tools and bolts without harsh mineral acids!",
+    explainHi:"सिरका लोहे पर जमे भूरे जंग (Fe₂O₃) को धीरे-धीरे घोलकर औजारों को दोबारा चमका देता है।",
+    realLife:"Soaking rusty nuts, bolts, or bike chains in white vinegar overnight restores bare metal!",
+    realLifeHi:"जंग लगे नट-बोल्ट या ताले को रात भर सिरके में डुबोने से जंग छूट जाता है!",
+    safety:"safe", safetyNote:"Safe DIY rust cleaner.", safetyNoteHi:"सुरक्षित घरेलू तरीका।"
+  },
+  {
+    id:"soap_making", r:["oil","naoh","h2o"], needsHeat:true, mode:"craft",
+    name:"3-Part Saponification (Real Soap!)", nameHi:"तेल + कास्टिक सोडा से असली साबुन बनाना!",
+    eq:"Triglyceride (Oil) + 3NaOH -[Heat]-> 3 R-COONa (Soap) + Glycerol",
+    category:"3-Part Manufacturing", anim:"curdle", color:"#f8fafc", pH:9.5, tempDelta:55,
+    explain:"Heating vegetable oil with NaOH breaks ester bonds (saponification), creating creamy solid soap molecules + moisturizing glycerol!",
+    explainHi:"तेल और कास्टिक सोडा को गर्म करने पर Saponification रिएक्शन होता है, जिससे असली साबुन और ग्लिसरॉल बनता है!",
+    realLife:"Exact 4,000-year-old chemical process behind every handmade bar of bathing and laundry soap!",
+    realLifeHi:"दुनिया का हर असली नहाने और कपड़े धोने का साबुन इसी एक रिएक्शन से बनता है!",
+    safety:"caution", safetyNote:"Cure handmade soap before skin contact.", safetyNoteHi:"कास्टिक सोडा त्वचा के लिए तीक्ष्ण है, साबुन को ठंडा/क्योर होने दें।"
+  },
+  {
+    id:"fitkari_water", r:["muddy_water","alum"], mode:"craft",
+    name:"Fitkari (Alum) Water Purification", nameHi:"फिटकरी से गंदा पानी साफ करना",
+    eq:"Al³⁺ + 3H₂O → Al(OH)₃↓ (Coagulates Clay Particles)",
+    category:"Water Treatment", anim:"clean_clear", color:"#7dd3fc", pH:6.4, tempDelta:0,
+    explain:"Alum releases positively charged Al³⁺ ions that neutralize negatively charged mud particles, clumping them to settle at the bottom!",
+    explainHi:"फिटकरी के Al³⁺ आयन मिट्टी के कणों को आपस में चिपकाकर भारी कर देते हैं, जिससे गंदगी नीचे बैठ जाती है और ऊपर का पानी साफ हो जाता है!",
+    realLife:"Used in Indian homes during monsoon and in municipal water plants worldwide to clarify turbid water.",
+    realLifeHi:"बारिश के दिनों में घरों और वाटर ट्रीटमेंट प्लांट में पानी साफ करने की सबसे भरोसेमंद तकनीक!",
+    safety:"safe", safetyNote:"Boil/filter clarified water before drinking.", safetyNoteHi:"अवसाद नीचे बैठने के बाद पानी छानकर उबालें।"
+  },
+  {
+    id:"cold_pack", r:["nh4cl","h2o"], mode:"craft",
+    name:"Instant Sports Ice Pack", nameHi:"बिना फ्रिज के तुरंत ठंडा आइस-पैक!",
+    eq:"NH₄Cl(s) + H₂O → NH₄⁺(aq) + Cl⁻(aq)  (ΔH = +14.8 kJ/mol)",
+    category:"Endothermic Cooling", anim:"endo_freeze", color:"#67e8f9", pH:5.2, tempDelta:-22,
+    explain:"Breaking the NH₄Cl crystal lattice absorbs heat from surrounding water, plunging the beaker temperature toward freezing!",
+    explainHi:"NH₄Cl पानी में घुलते समय आसपास की गर्मी सोख लेता है (Endothermic), जिससे बिना फ्रिज के बीकर का तापमान बर्फ जैसा ठंडा हो जाता है!",
+    realLife:"How single-use sports injury cold packs turn freezing cold in 5 seconds when squeezed!",
+    realLifeHi:"खिलाड़ियों के चोट लगने पर दबाते ही ठंडे होने वाले इंस्टेंट आइस-पैक ऐसे ही काम करते हैं!",
+    safety:"safe", safetyNote:"Frosty glass! Safe endothermic demo.", safetyNoteHi:"ठंडा रिएक्शन — पूरी तरह सुरक्षित।"
+  },
+  {
+    id:"elephant_3part", r:["h2o2","dish_soap","ki"], mode:"craft",
+    name:"3-Part Elephant Toothpaste Volcano! 🐘", nameHi:"3-चीजों वाला हाथी टूथपेस्ट धमाका! 🐘",
+    eq:"2H₂O₂ -[KI + Soap]-> 2H₂O + O₂↑ + Towering Warm Foam",
+    category:"3-Part Mega Catalysis", anim:"foam_erupt", color:"#fbbf24", pH:7.0, tempDelta:42,
+    explain:"KI rapidly catalyzes H₂O₂ breakdown into hot O₂ gas & steam, while Dish Soap traps the gas into a massive overflowing foam geyser!",
+    explainHi:"KI कैटालिस्ट H₂O₂ को तेजी से ऑक्सीजन और भाप में तोड़ता है, और डिश सोप उस गैस को विशाल झाग के फव्वारे में बदल देता है!",
+    realLife:"Demonstrates homogeneous catalysis—KI speeds up the reaction 1000x without getting consumed!",
+    realLifeHi:"कैटालिस्ट (Catalyst) कैसे बिना खर्च हुए रिएक्शन की स्पीड 1000 गुना बढ़ाता है, इसका बेस्ट उदाहरण!",
+    safety:"caution", safetyNote:"Steam & foam get hot!", safetyNoteHi:"झाग गर्म होता है, दूर से देखें।"
+  },
+  {
+    id:"titration_3part", r:["hcl","naoh","phenol"], mode:"craft",
+    name:"3-Part Neutralization + Indicator", nameHi:"3-चीजों का इंडिकेटर न्यूट्रलाइजेशन",
+    eq:"HCl + NaOH + Phenolphthalein → NaCl + H₂O (Colorless Endpoint)",
+    category:"3-Part Analytical", anim:"clean_clear", color:"#e2e8f0", pH:7.0, tempDelta:12,
+    explain:"Phenolphthalein glows neon pink in NaOH, then snaps crystal clear the instant HCl completely neutralizes every OH⁻ ion!",
+    explainHi:"NaOH में गुलाबी दिखने वाला Phenolphthalein, HCl डालते ही न्यूट्रलाइज होकर बिल्कुल पानी जैसा साफ हो जाता है!",
+    realLife:"Used daily in pharmaceutical labs and water quality testing to measure exact acid/base strength.",
+    realLifeHi:"दवाई कंपनियों और पानी की लैब में शुद्धता नापने का सबसे प्रमुख टेस्ट!",
+    safety:"caution", safetyNote:"Corrosive acid & base.", safetyNoteHi:"एसिड और बेस से सावधान।"
+  },
+  {
+    id:"electrolysis_brine", r:["h2o","nacl"], needsElectrodes:true, mode:"craft",
+    name:"3D Electrolysis of Saltwater", nameHi:"बिजली से नमक-पानी का इलेक्ट्रोलिसिस",
+    eq:"2NaCl + 2H₂O -[DC Power]-> 2NaOH + H₂↑(Cathode) + Cl₂↑(Anode)",
+    category:"Electrochemistry", anim:"electrolysis", color:"#38bdf8", pH:12.0, tempDelta:6,
+    explain:"DC electricity splits saltwater: Hydrogen gas bubbles vigorously at the negative cathode while Chlorine forms at the anode!",
+    explainHi:"DC करंट लगाने पर नमक-पानी टूट जाता है: नेगेटिव रॉड पर हाइड्रोजन गैस के बुलबुले और पॉजिटिव पर क्लोरीन बनती है!",
+    realLife:"Chlor-Alkali industrial process making caustic soda, PVC plastics, and green hydrogen fuel!",
+    realLifeHi:"ग्रीन हाइड्रोजन फ्यूल और क्लोरीन बनाने की असली इंडस्ट्रियल विधि!",
+    safety:"caution", safetyNote:"Ventilate gas produced at anode.", safetyNoteHi:"एनोड से निकलने वाली गैस से सावधान।"
+  },
+  {
+    id:"lemon_battery", r:["cu","zn","lemon"], needsElectrodes:true, mode:"craft",
+    name:"3-Part Lemon Battery (Lights LED!)", nameHi:"नींबू से बैटरी बनाना (LED जलेगी!)",
+    eq:"Zn → Zn²⁺ + 2e⁻  |  2H⁺ + 2e⁻ → H₂↑  (~0.9V per cell)",
+    category:"3-Part Galvanic Cell", anim:"battery_led", color:"#facc15", pH:2.5, tempDelta:1,
+    explain:"Zinc oxidizes more easily than Copper, pushing electrons through the external wire and lighting up the 3D LED bulb!",
+    explainHi:"जिंक (Zn) कॉपर की तुलना में आसानी से इलेक्ट्रॉन छोड़ता है; नींबू के एसिड के जरिए करंट बहता है और हमारी 3D LED जल उठती है!",
+    realLife:"Same redox principle invented by Alessandro Volta in 1800—and used inside every modern battery!",
+    realLifeHi:"दुनिया की पहली बैटरी (Voltaic Pile) और आज की सभी बैटरियों का मूल सिद्धांत!",
+    safety:"safe", safetyNote:"Low voltage (~1V) safe experiment!", safetyNoteHi:"पूरी तरह सुरक्षित लो-वोल्टेज बैटरी!"
+  },
+  {
+    id:"copper_plating", r:["cuso4","cu","fe"], needsElectrodes:true, mode:"craft",
+    name:"3-Part Copper Electroplating!", nameHi:"लोहे पर तांबे की परत चढ़ाना (Electroplating)",
+    eq:"Anode: Cu → Cu²⁺ + 2e⁻  |  Cathode (Fe): Cu²⁺ + 2e⁻ → Cu(s)",
+    category:"3-Part Electrochemistry", anim:"plating", color:"#2563eb", pH:4.5, tempDelta:4,
+    explain:"Electric current pulls Cu²⁺ ions from the blue solution onto the iron nail, coating it in gleaming metallic copper!",
+    explainHi:"बिजली के करंट से नीले CuSO₄ घोल के कॉपर आयन लोहे की कील पर जम जाते हैं और उस पर तांबे की चमकदार परत चढ़ जाती है!",
+    realLife:"Exact process used to gold-plate jewelry, chrome-plate car bumpers, and coat circuit boards!",
+    realLifeHi:"गहनों पर सोने की पॉलिश, कार के बंपर पर क्रोम और PCB बनाने की असली तकनीक!",
+    safety:"caution", safetyNote:"Copper sulfate is toxic if swallowed.", safetyNoteHi:"CuSO₄ जहरीला है, हाथ धोएं।"
+  },
+  {
+    id:"acid_rain_marble", r:["caco3","h2so4"], mode:"safety",
+    name:"Acid Rain Erodes Marble (Taj Mahal)", nameHi:"एसिड रेन से ताजमहल का मार्बल खराब होना",
+    eq:"CaCO₃(Marble) + H₂SO₄ → CaSO₄(Gypsum) + H₂O + CO₂↑",
+    category:"Environment", anim:"fizz", color:"#e2e8f0", pH:3.0, tempDelta:5,
+    explain:"Sulfuric acid from polluted rain converts hard shiny calcium carbonate marble into crumbly gypsum crust while fizzing CO₂!",
+    explainHi:"प्रदूषण से होने वाली Acid Rain का H₂SO₄, संगमरमर (CaCO₃) से रिएक्ट करके उसे भुरभुरे जिप्सम में बदल देता है और सतह पीली/खुरदुरी हो जाती है।",
+    realLife:"Real environmental threat known as 'Marble Cancer' affecting historic monuments like the Taj Mahal!",
+    realLifeHi:"आगरा के ताजमहल को पीला पड़ने से बचाने के लिए इसी 'मार्बल कैंसर' को रोका जा रहा है!",
+    safety:"caution", safetyNote:"Corrosive acid demo.", safetyNoteHi:"एसिड से सावधान।"
+  }
+];
+
+function findRealLifeReaction(benchList, isHeated, electrodesOn) {
+  var ids = benchList.map(function(b) { return b.id; });
+  if (ids.length < 2) return { match: null, hint: null };
+  var sortedIds = ids.slice().sort().join("+");
+
+  // Prefer longest exact match (3 reactants before 2 reactants)
+  var sortedRxns = REAL_LIFE_RXNS.slice().sort(function(a, b) {
+    return b.r.length - a.r.length;
+  });
+
+  var exact = sortedRxns.find(function(rxn) {
+    return rxn.r.slice().sort().join("+") === sortedIds;
+  });
+
+  if (exact) {
+    if (exact.needsHeat && !isHeated) {
+      return { match: null, hint: { type: "heat", rxn: exact } };
+    }
+    if (exact.needsElectrodes && !electrodesOn) {
+      return { match: null, hint: { type: "electrodes", rxn: exact } };
+    }
+    return { match: exact, hint: null };
+  }
+
+  // Check if current bench is a strict subset of a 3-reactant recipe!
+  var partial = sortedRxns.find(function(rxn) {
+    if (rxn.r.length <= ids.length) return false;
+    return ids.every(function(id) { return rxn.r.indexOf(id) !== -1; });
+  });
+  if (partial) {
+    var missing = partial.r.filter(function(id) { return ids.indexOf(id) === -1; });
+    return { match: null, hint: { type: "add_more", rxn: partial, missing: missing } };
+  }
+
+  return { match: null, hint: null };
+}
+
+/* ═══ THREE.JS INTERACTIVE 3D REAL LAB STAGE ═══ */
+function ThreeRealLabStage(props) {
+  var bench = props.bench || [];
+  var reaction = props.reaction || null;
+  var running = !!props.running;
+  var done = !!props.done;
+  var result = props.result || null;
+  var heatLevel = props.heatLevel || 0; // 0=off, 1=low, 2=roar
+  var stirRpm = props.stirRpm || 0;
+  var electrodesOn = !!props.electrodesOn;
+  var pourTick = props.pourTick || 0;
+  var pourColor = props.pourColor || "#38bdf8";
+  var isLight = props.T && props.T.isLight;
+
+  var containerRef = useRef(null);
+  var canvasRef = useRef(null);
+  var [webglError, setWebglError] = useState(false);
+
+  // Live simulation state synced into animation loop via ref
+  var stateRef = useRef({});
+  stateRef.current = {
+    bench: bench,
+    reaction: reaction,
+    running: running,
+    done: done,
+    result: result,
+    heatLevel: heatLevel,
+    stirRpm: stirRpm,
+    electrodesOn: electrodesOn,
+    isLight: isLight
+  };
+
+  var camCtrlRef = useRef({
+    theta: 0.32,
+    phi: 1.12,
+    radius: 6.4,
+    targetTheta: 0.32,
+    targetPhi: 1.12,
+    targetRadius: 6.4,
+    dragging: false,
+    lastX: 0,
+    lastY: 0
+  });
+
+  var pourAnimRef = useRef({ active: false, startTime: 0, color: "#38bdf8" });
+  var prevPourTickRef = useRef(pourTick);
+  useEffect(function() {
+    if (pourTick !== prevPourTickRef.current) {
+      prevPourTickRef.current = pourTick;
+      pourAnimRef.current = {
+        active: true,
+        startTime: performance.now(),
+        color: pourColor || "#38bdf8"
+      };
+    }
+  }, [pourTick, pourColor]);
+
+  function resetCamera() {
+    camCtrlRef.current.targetTheta = 0.32;
+    camCtrlRef.current.targetPhi = 1.12;
+    camCtrlRef.current.targetRadius = 6.4;
+  }
+
+  function zoomCamera(delta) {
+    camCtrlRef.current.targetRadius = Math.max(4.0, Math.min(9.5, camCtrlRef.current.targetRadius + delta));
+  }
+
+  useEffect(function() {
+    var container = containerRef.current;
+    var canvas = canvasRef.current;
+    if (!container || !canvas || typeof window.THREE === "undefined") {
+      setWebglError(true);
+      return;
+    }
+
+    var THREE = window.THREE;
+    var renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas: canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance"
+      });
+    } catch (e) {
+      setWebglError(true);
+      return;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    var scene = new THREE.Scene();
+    var camera = new THREE.PerspectiveCamera(40, (container.clientWidth || 360) / (container.clientHeight || 300), 0.1, 60);
+
+    var lastW = 0, lastH = 0;
+    function syncSize() {
+      var w = container.clientWidth || 360;
+      var h = container.clientHeight || 300;
+      if (w === lastW && h === lastH) return;
+      lastW = w;
+      lastH = h;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    syncSize();
+    var ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncSize);
+      ro.observe(container);
+    }
+    window.addEventListener("resize", syncSize);
+
+    // ── LIGHTING ──
+    var ambientLight = new THREE.AmbientLight(0xdbeafe, 0.72);
+    scene.add(ambientLight);
+
+    var keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    keyLight.position.set(4.5, 8.0, 5.0);
+    scene.add(keyLight);
+
+    var rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    rimLight.position.set(-5.0, 4.0, -4.0);
+    scene.add(rimLight);
+
+    var rxnPointLight = new THREE.PointLight(0x00e5ff, 0.0, 9);
+    rxnPointLight.position.set(0, 1.2, 0.5);
+    scene.add(rxnPointLight);
+
+    var burnerLight = new THREE.PointLight(0xff7b00, 0.0, 5);
+    burnerLight.position.set(0, -0.5, 0);
+    scene.add(burnerLight);
+
+    // ── LAB BENCH & TRIPOD STAND ──
+    var benchGroup = new THREE.Group();
+    scene.add(benchGroup);
+
+    var tableGeo = new THREE.CylinderGeometry(3.8, 4.0, 0.28, 48);
+    var tableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.25 });
+    var tableMesh = new THREE.Mesh(tableGeo, tableMat);
+    tableMesh.position.y = -1.65;
+    benchGroup.add(tableMesh);
+
+    var tableRimGeo = new THREE.TorusGeometry(3.8, 0.025, 12, 64);
+    var tableRimMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.45 });
+    var tableRim = new THREE.Mesh(tableRimGeo, tableRimMat);
+    tableRim.rotation.x = Math.PI / 2;
+    tableRim.position.y = -1.51;
+    benchGroup.add(tableRim);
+
+    // Metallic Tripod + Wire Gauze Ring
+    var metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.85 });
+    var gauzeRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.04, 12, 36), metalMat);
+    gauzeRing.rotation.x = Math.PI / 2;
+    gauzeRing.position.y = -0.35;
+    benchGroup.add(gauzeRing);
+
+    var gauzeMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.93, 0.93, 0.03, 32),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7, metalness: 0.6, wireframe: true })
+    );
+    gauzeMesh.position.y = -0.35;
+    benchGroup.add(gauzeMesh);
+
+    for (var li = 0; li < 3; li++) {
+      var ang = (li * Math.PI * 2) / 3 + 0.4;
+      var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 1.28, 12), metalMat);
+      leg.position.set(Math.cos(ang) * 0.96, -0.95, Math.sin(ang) * 0.96);
+      leg.rotation.z = Math.cos(ang) * 0.12;
+      leg.rotation.x = -Math.sin(ang) * 0.12;
+      benchGroup.add(leg);
+    }
+
+    // ── BUNSEN BURNER & DUAL CONE 3D FLAME ──
+    var burnerBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.42, 0.14, 24),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.7 })
+    );
+    burnerBase.position.y = -1.44;
+    benchGroup.add(burnerBase);
+
+    var burnerTube = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.13, 0.65, 20),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.88 })
+    );
+    burnerTube.position.y = -1.08;
+    benchGroup.add(burnerTube);
+
+    var flameGroup = new THREE.Group();
+    flameGroup.position.y = -0.74;
+    benchGroup.add(flameGroup);
+
+    var outerFlameMat = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.72 });
+    var outerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 18), outerFlameMat);
+    outerFlame.position.y = 0.26;
+    flameGroup.add(outerFlame);
+
+    var innerFlameMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.92 });
+    var innerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 16), innerFlameMat);
+    innerFlame.position.y = 0.16;
+    flameGroup.add(innerFlame);
+    flameGroup.visible = false;
+
+    // ── BOROSILICATE 3D BEAKER ──
+    var beakerGroup = new THREE.Group();
+    beakerGroup.position.y = -0.32; // sits cleanly on tripod gauze
+    scene.add(beakerGroup);
+
+    var beakerHeight = 2.05;
+    var beakerRadius = 0.86;
+
+    var glassMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.08,
+      metalness: 0.15,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+
+    var beakerWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(beakerRadius, beakerRadius * 0.95, beakerHeight, 40, 1, true),
+      glassMat
+    );
+    beakerWall.position.y = beakerHeight / 2;
+    beakerWall.renderOrder = 4;
+    beakerGroup.add(beakerWall);
+
+    var beakerBottom = new THREE.Mesh(
+      new THREE.CylinderGeometry(beakerRadius * 0.95, beakerRadius * 0.95, 0.06, 40),
+      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.38, roughness: 0.1, metalness: 0.2 })
+    );
+    beakerBottom.position.y = 0.03;
+    beakerGroup.add(beakerBottom);
+
+    var beakerRim = new THREE.Mesh(
+      new THREE.TorusGeometry(beakerRadius + 0.025, 0.035, 12, 48),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.55, roughness: 0.05, metalness: 0.2 })
+    );
+    beakerRim.rotation.x = Math.PI / 2;
+    beakerRim.position.y = beakerHeight;
+    beakerGroup.add(beakerRim);
+
+    // Graduation ticks on front of beaker
+    var tickMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.65 });
+    for (var ti = 1; ti <= 4; ti++) {
+      var tickBar = new THREE.Mesh(new THREE.BoxGeometry(ti % 2 === 0 ? 0.22 : 0.12, 0.018, 0.015), tickMat);
+      tickBar.position.set(0, ti * 0.4, beakerRadius - 0.01);
+      beakerGroup.add(tickBar);
+    }
+
+    // ── DYNAMIC 3D LIQUID + MENISCUS + MAGNETIC STIR BAR ──
+    var liquidMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      transparent: true,
+      opacity: 0.84,
+      roughness: 0.14,
+      metalness: 0.08
+    });
+    var liquidMesh = new THREE.Mesh(new THREE.CylinderGeometry(beakerRadius * 0.9, beakerRadius * 0.88, 1.0, 36), liquidMat);
+    liquidMesh.position.y = 0.06;
+    liquidMesh.renderOrder = 2;
+    liquidMesh.visible = false;
+    beakerGroup.add(liquidMesh);
+
+    var meniscusMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      transparent: true,
+      opacity: 0.9,
+      roughness: 0.05,
+      metalness: 0.15,
+      side: THREE.DoubleSide
+    });
+    var meniscusMesh = new THREE.Mesh(new THREE.CircleGeometry(beakerRadius * 0.9, 36), meniscusMat);
+    meniscusMesh.rotation.x = -Math.PI / 2;
+    meniscusMesh.renderOrder = 3;
+    meniscusMesh.visible = false;
+    beakerGroup.add(meniscusMesh);
+
+    // Magnetic PTFE Stir Bar
+    var stirBar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 0.42, 12),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.1 })
+    );
+    stirBar.rotation.z = Math.PI / 2;
+    stirBar.position.y = 0.11;
+    beakerGroup.add(stirBar);
+
+    // Precipitate / Crystal Sediment Layer at bottom
+    var sedimentMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, metalness: 0.2, transparent: true, opacity: 0.95 });
+    var sedimentMesh = new THREE.Mesh(new THREE.CylinderGeometry(beakerRadius * 0.85, beakerRadius * 0.87, 0.12, 32), sedimentMat);
+    sedimentMesh.position.y = 0.1;
+    sedimentMesh.visible = false;
+    beakerGroup.add(sedimentMesh);
+
+    // ── 3D POURING REAGENT VIAL + STREAM ──
+    var pourGroup = new THREE.Group();
+    pourGroup.position.set(0.95, 2.55, 0);
+    pourGroup.visible = false;
+    beakerGroup.add(pourGroup);
+
+    var pourVial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.18, 0.72, 20),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.5, roughness: 0.1 })
+    );
+    pourVial.rotation.z = 1.05;
+    pourGroup.add(pourVial);
+
+    var pourVialLiquidMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    var pourVialLiquid = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 0.36, 16), pourVialLiquidMat);
+    pourVialLiquid.rotation.z = 1.05;
+    pourVialLiquid.position.set(-0.08, -0.05, 0);
+    pourGroup.add(pourVialLiquid);
+
+    var pourStreamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+    var pourStream = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.025, 1.85, 12), pourStreamMat);
+    pourStream.position.set(-0.62, -1.05, 0);
+    pourStream.rotation.z = -0.18;
+    pourGroup.add(pourStream);
+
+    // ── 3D ELECTRODES & BATTERY / LED RIG ──
+    var electrodeGroup = new THREE.Group();
+    electrodeGroup.visible = false;
+    scene.add(electrodeGroup);
+
+    var anodeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.35, metalness: 0.85 });
+    var cathodeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.85 });
+    var anodeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.95, 16), anodeMat);
+    anodeRod.position.set(-0.34, 0.88, 0);
+    electrodeGroup.add(anodeRod);
+
+    var cathodeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.95, 16), cathodeMat);
+    cathodeRod.position.set(0.34, 0.88, 0);
+    electrodeGroup.add(cathodeRod);
+
+    // Battery / LED Module sitting right beside tripod on bench
+    var rigBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.42, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 })
+    );
+    rigBox.position.set(1.75, -1.3, 0.2);
+    electrodeGroup.add(rigBox);
+
+    var ledBulbMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      emissive: 0x00ff88,
+      emissiveIntensity: 0.0,
+      roughness: 0.15
+    });
+    var ledBulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 18), ledBulbMat);
+    ledBulb.position.set(1.75, -0.96, 0.2);
+    electrodeGroup.add(ledBulb);
+
+    var ledLight = new THREE.PointLight(0x00ff88, 0.0, 3.5);
+    ledLight.position.set(1.75, -0.85, 0.25);
+    electrodeGroup.add(ledLight);
+
+    // Simple curved wire bridges
+    var redWire = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.35, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    redWire.position.set(0.65, 0.35, 0.1);
+    redWire.rotation.z = 0.65;
+    electrodeGroup.add(redWire);
+
+    var blackWire = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.65, 8), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    blackWire.position.set(1.05, 0.35, 0.2);
+    blackWire.rotation.z = 0.45;
+    electrodeGroup.add(blackWire);
+
+    // ── PROCEDURAL VOLUMETRIC SMOKE & ADDITIVE SPARK TEXTURES (ELECTROLAB 3D VFX) ──
+    function makeCloudTex() {
+      var c = document.createElement("canvas");
+      c.width = 128; c.height = 128;
+      var gctx = c.getContext("2d");
+      var puffs = [
+        { x: 64, y: 64, r: 56, a: 0.45 },
+        { x: 48, y: 54, r: 34, a: 0.35 },
+        { x: 80, y: 58, r: 32, a: 0.35 },
+        { x: 64, y: 80, r: 36, a: 0.28 }
+      ];
+      for (var k = 0; k < puffs.length; k++) {
+        var pf = puffs[k];
+        var gr = gctx.createRadialGradient(pf.x, pf.y, 2, pf.x, pf.y, pf.r);
+        gr.addColorStop(0, "rgba(255,255,255," + pf.a + ")");
+        gr.addColorStop(0.55, "rgba(235,245,255," + (pf.a * 0.42) + ")");
+        gr.addColorStop(1, "rgba(255,255,255,0)");
+        gctx.fillStyle = gr;
+        gctx.beginPath();
+        gctx.arc(pf.x, pf.y, pf.r, 0, Math.PI * 2);
+        gctx.fill();
+      }
+      var tex = new THREE.CanvasTexture(c);
+      return tex;
+    }
+
+    function makeSparkTex() {
+      var c = document.createElement("canvas");
+      c.width = 64; c.height = 64;
+      var gctx = c.getContext("2d");
+      var gr = gctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+      gr.addColorStop(0, "rgba(255,255,255,1)");
+      gr.addColorStop(0.28, "rgba(253,224,71,0.9)");
+      gr.addColorStop(0.65, "rgba(249,115,22,0.45)");
+      gr.addColorStop(1, "rgba(249,115,22,0)");
+      gctx.fillStyle = gr;
+      gctx.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    }
+
+    var cloudTex = makeCloudTex();
+    var sparkTex = makeSparkTex();
+
+    // Volumetric Smoke Sprite Pool
+    var smokePool = [];
+    for (var smi = 0; smi < 36; smi++) {
+      var smMat = new THREE.SpriteMaterial({
+        map: cloudTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false
+      });
+      var smSp = new THREE.Sprite(smMat);
+      smSp.visible = false;
+      beakerGroup.add(smSp);
+      smokePool.push({ sprite: smSp, mat: smMat, active: false, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, baseScale: 0.7, rotSpeed: 0 });
+    }
+
+    // Additive Golden Spark Sprite Pool
+    var sparkPool = [];
+    for (var ski = 0; ski < 44; ski++) {
+      var skMat = new THREE.SpriteMaterial({
+        map: sparkTex,
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      var skSp = new THREE.Sprite(skMat);
+      skSp.visible = false;
+      beakerGroup.add(skSp);
+      sparkPool.push({ sprite: skSp, mat: skMat, active: false, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, baseScale: 0.14 });
+    }
+
+    function spawnSmoke3D(colorHex, startY) {
+      for (var i = 0; i < smokePool.length; i++) {
+        var s = smokePool[i];
+        if (!s.active) {
+          s.active = true;
+          s.life = 0;
+          s.maxLife = 1.6 + Math.random() * 1.2;
+          var ang = Math.random() * Math.PI * 2;
+          var r = Math.random() * 0.45;
+          s.sprite.position.set(Math.cos(ang) * r, startY, Math.sin(ang) * r);
+          s.vx = (Math.random() - 0.5) * 0.35;
+          s.vy = 0.95 + Math.random() * 0.85;
+          s.vz = (Math.random() - 0.5) * 0.35;
+          s.baseScale = 0.55 + Math.random() * 0.55;
+          s.rotSpeed = (Math.random() - 0.5) * 1.4;
+          s.mat.color.set(colorHex);
+          s.mat.rotation = Math.random() * Math.PI * 2;
+          s.sprite.scale.setScalar(s.baseScale);
+          s.sprite.visible = true;
+          break;
+        }
+      }
+    }
+
+    function spawnSpark3D(colorHex, startY) {
+      for (var i = 0; i < sparkPool.length; i++) {
+        var k = sparkPool[i];
+        if (!k.active) {
+          k.active = true;
+          k.life = 0;
+          k.maxLife = 0.45 + Math.random() * 0.55;
+          var ang = Math.random() * Math.PI * 2;
+          var r = Math.random() * 0.48;
+          k.sprite.position.set(Math.cos(ang) * r, startY, Math.sin(ang) * r);
+          k.vx = (Math.random() - 0.5) * 1.85;
+          k.vy = 1.9 + Math.random() * 2.2;
+          k.vz = (Math.random() - 0.5) * 1.85;
+          k.baseScale = 0.10 + Math.random() * 0.14;
+          k.mat.color.set(colorHex);
+          k.sprite.scale.setScalar(k.baseScale);
+          k.sprite.visible = true;
+          break;
+        }
+      }
+    }
+
+    // ── 3D PARTICLE POOL (BUBBLES, GLOWING FOAM, CRYSTALS) ──
+    var particleCount = 96;
+    var particleData = [];
+    var particleGroup = new THREE.Group();
+    beakerGroup.add(particleGroup);
+
+    var sharedSphereGeo = new THREE.SphereGeometry(0.06, 10, 10);
+    for (var pi = 0; pi < particleCount; pi++) {
+      var pMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+        transparent: true,
+        opacity: 0.85,
+        roughness: 0.18
+      });
+      var pMesh = new THREE.Mesh(sharedSphereGeo, pMat);
+      pMesh.visible = false;
+      particleGroup.add(pMesh);
+      particleData.push({
+        mesh: pMesh,
+        mat: pMat,
+        active: false,
+        life: 0,
+        maxLife: 1,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        mode: "bubble",
+        scale: 1
+      });
+    }
+
+    function spawnParticle(mode, colorHex, startY) {
+      for (var i = 0; i < particleData.length; i++) {
+        var p = particleData[i];
+        if (!p.active) {
+          p.active = true;
+          p.life = 0;
+          p.mode = mode;
+          var angle = Math.random() * Math.PI * 2;
+          var dist = Math.random() * 0.58;
+          p.mesh.position.set(Math.cos(angle) * dist, startY, Math.sin(angle) * dist);
+          p.mat.color.set(colorHex);
+
+          if (mode === "foam") {
+            p.maxLife = 1.4 + Math.random() * 1.1;
+            p.vx = (Math.random() - 0.5) * 0.55;
+            p.vy = 1.2 + Math.random() * 1.4;
+            p.vz = (Math.random() - 0.5) * 0.55;
+            p.scale = 1.6 + Math.random() * 2.2;
+            p.mat.emissive.set("#f97316");
+            p.mat.emissiveIntensity = 0.55;
+            p.mat.opacity = 0.94;
+          } else if (mode === "gas_toxic") {
+            p.maxLife = 1.7 + Math.random() * 1.2;
+            p.vx = (Math.random() - 0.5) * 0.35;
+            p.vy = 0.85 + Math.random() * 0.75;
+            p.vz = (Math.random() - 0.5) * 0.35;
+            p.scale = 1.4 + Math.random() * 1.6;
+            p.mat.emissive.set(colorHex);
+            p.mat.emissiveIntensity = 0.45;
+            p.mat.opacity = 0.5;
+          } else if (mode === "crystal") {
+            p.maxLife = 1.6 + Math.random() * 0.8;
+            p.vx = (Math.random() - 0.5) * 0.1;
+            p.vy = -(0.3 + Math.random() * 0.35);
+            p.vz = (Math.random() - 0.5) * 0.1;
+            p.scale = 0.7 + Math.random() * 0.7;
+            p.mat.emissive.set(colorHex);
+            p.mat.emissiveIntensity = 0.25;
+            p.mat.opacity = 0.95;
+          } else {
+            // bubble
+            p.maxLife = 0.8 + Math.random() * 0.7;
+            p.vx = (Math.random() - 0.5) * 0.15;
+            p.vy = 0.95 + Math.random() * 0.85;
+            p.vz = (Math.random() - 0.5) * 0.15;
+            p.scale = 0.5 + Math.random() * 0.75;
+            p.mat.emissive.set(colorHex);
+            p.mat.emissiveIntensity = 0.28;
+            p.mat.opacity = 0.85;
+          }
+          p.mesh.scale.setScalar(p.scale);
+          p.mesh.visible = true;
+          break;
+        }
+      }
+    }
+
+    // Smooth interpolated liquid state
+    var currentFill = 0.0;
+    var currentLiquidColor = new THREE.Color("#38bdf8");
+    var targetLiquidColor = new THREE.Color("#38bdf8");
+    var currentSedimentOpacity = 0.0;
+
+    var lastTime = performance.now();
+    var rafId = 0;
+    var spawnAccum = 0;
+
+    function animate(now) {
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) { lastTime = now; return; }
+      var dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      var t = now / 1000;
+      var st = stateRef.current;
+
+      // 1. Camera Orbit Interpolation
+      var cam = camCtrlRef.current;
+      cam.theta += (cam.targetTheta - cam.theta) * 0.12;
+      cam.phi += (cam.targetPhi - cam.phi) * 0.12;
+      cam.radius += (cam.targetRadius - cam.radius) * 0.12;
+
+      var idleDrift = cam.dragging ? 0 : Math.sin(t * 0.45) * 0.03;
+      var effTheta = cam.theta + idleDrift;
+      camera.position.x = cam.radius * Math.sin(cam.phi) * Math.sin(effTheta);
+      camera.position.y = cam.radius * Math.cos(cam.phi) + 0.3;
+      camera.position.z = cam.radius * Math.sin(cam.phi) * Math.cos(effTheta);
+      camera.lookAt(0, 0.35, 0);
+
+      // 2. Bunsen Burner 3D Flame
+      if (st.heatLevel > 0) {
+        flameGroup.visible = true;
+        var baseScale = st.heatLevel === 2 ? 1.28 : 0.75;
+        var flicker = 1 + Math.sin(t * 28) * 0.08 + Math.cos(t * 43) * 0.05;
+        flameGroup.scale.set(baseScale * (0.95 + Math.sin(t * 19) * 0.05), baseScale * flicker, baseScale);
+        burnerLight.intensity = (st.heatLevel === 2 ? 1.6 : 0.9) + Math.sin(t * 24) * 0.25;
+        burnerLight.color.setHex(st.heatLevel === 2 ? 0x00e5ff : 0xff9100);
+      } else {
+        flameGroup.visible = false;
+        burnerLight.intensity = 0;
+      }
+
+      // 3. Liquid Fill & Color Interpolation
+      var targetFill = st.bench.length === 0 ? 0 : Math.min(0.78, 0.22 + st.bench.length * 0.16);
+      if ((st.running || st.done) && st.result && st.result.anim === "foam_erupt") {
+        targetFill = Math.min(0.92, targetFill + 0.14);
+      }
+      currentFill += (targetFill - currentFill) * 0.1;
+
+      if (st.bench.length > 0) {
+        if ((st.running || st.done) && st.result) {
+          targetLiquidColor.set(st.result.color);
+        } else {
+          // Blend added bench colors
+          var blended = new THREE.Color(st.bench[0].color);
+          for (var bi = 1; bi < st.bench.length; bi++) {
+            blended.lerp(new THREE.Color(st.bench[bi].color), 0.45);
+          }
+          targetLiquidColor.copy(blended);
+        }
+      } else {
+        targetLiquidColor.set("#38bdf8");
+      }
+      currentLiquidColor.lerp(targetLiquidColor, 0.08);
+
+      if (currentFill > 0.02) {
+        var liqH = currentFill * (beakerHeight - 0.14);
+        liquidMesh.visible = true;
+        meniscusMesh.visible = true;
+        liquidMesh.scale.y = liqH;
+        liquidMesh.position.y = 0.06 + liqH / 2;
+
+        var waveY = 0;
+        if (st.stirRpm > 0 || st.running || pourAnimRef.current.active) {
+          waveY = Math.sin(t * 12) * 0.018;
+        }
+        meniscusMesh.position.y = 0.06 + liqH + waveY;
+        liquidMat.color.copy(currentLiquidColor);
+        meniscusMat.color.copy(currentLiquidColor).offsetHSL(0, 0, 0.08);
+
+        var isGlowing = (st.running || st.done) && st.result && (st.result.anim === "battery_led" || st.result.anim === "gas_toxic");
+        liquidMat.emissive.copy(currentLiquidColor);
+        liquidMat.emissiveIntensity = isGlowing ? 0.32 : (st.running ? 0.18 : 0.04);
+        rxnPointLight.color.copy(currentLiquidColor);
+        rxnPointLight.intensity = st.running ? 1.5 : (st.done && st.result ? 0.75 : 0.12);
+      } else {
+        liquidMesh.visible = false;
+        meniscusMesh.visible = false;
+        rxnPointLight.intensity = 0;
+      }
+
+      // 4. Magnetic Stir Bar
+      if (st.stirRpm > 0) {
+        stirBar.rotation.y += dt * (st.stirRpm / 60) * 1.4;
+      }
+
+      // 5. Sediment / Precipitate (Fitkari Water Cleaning, Paneer Curdle, Copper Plating)
+      var wantSediment = (st.done && st.result && (st.result.anim === "clean_clear" || st.result.anim === "curdle" || st.result.anim === "precipitate"));
+      currentSedimentOpacity += ((wantSediment ? 1 : 0) - currentSedimentOpacity) * 0.06;
+      if (currentSedimentOpacity > 0.03 && currentFill > 0.05) {
+        sedimentMesh.visible = true;
+        sedimentMat.opacity = currentSedimentOpacity * 0.92;
+        if (st.result && st.result.id === "fitkari_water") sedimentMat.color.set("#78350f");
+        else if (st.result && st.result.id === "milk_paneer") sedimentMat.color.set("#fef3c7");
+        else sedimentMat.color.set("#facc15");
+      } else {
+        sedimentMesh.visible = false;
+      }
+
+      // 6. Electrodes & 3D LED Bulb
+      electrodeGroup.visible = st.electrodesOn;
+      if (st.electrodesOn) {
+        var ledActive = (st.running || st.done) && st.result && st.result.anim === "battery_led";
+        var platingActive = (st.running || st.done) && st.result && st.result.anim === "plating";
+        ledBulbMat.emissiveIntensity = ledActive ? (1.8 + Math.sin(t * 10) * 0.35) : (st.running && st.result && st.result.needsElectrodes ? 0.8 : 0.0);
+        ledLight.intensity = ledActive ? 2.2 : 0;
+        cathodeMat.color.set(platingActive ? "#ea580c" : "#64748b");
+      }
+
+      // 7. 3D Pouring Reagent Animation
+      if (pourAnimRef.current.active) {
+        var elapsedPour = (now - pourAnimRef.current.startTime) / 1000;
+        if (elapsedPour > 0.75) {
+          pourAnimRef.current.active = false;
+          pourGroup.visible = false;
+        } else {
+          pourGroup.visible = true;
+          pourVialLiquidMat.color.set(pourAnimRef.current.color);
+          pourStreamMat.color.set(pourAnimRef.current.color);
+          pourGroup.rotation.z = Math.sin((elapsedPour / 0.75) * Math.PI) * 0.25;
+          pourStream.scale.x = Math.sin((elapsedPour / 0.75) * Math.PI);
+        }
+      }
+
+      // 8. Particle Emission During Reaction / Heating / Electrolysis (Volumetric Smoke + Additive Sparks)
+      spawnAccum += dt;
+      var activeAnim = (st.running || st.done) && st.result ? st.result.anim : null;
+      if (st.running && activeAnim && spawnAccum > 0.035) {
+        spawnAccum = 0;
+        var topY = Math.max(0.25, currentFill * (beakerHeight - 0.14));
+        if (activeAnim === "foam_erupt") {
+          spawnParticle("foam", st.result.color, topY * 0.75);
+          spawnParticle("foam", "#fed7aa", topY * 0.85);
+          spawnSmoke3D("#fde68a", topY + 0.15);
+          spawnSpark3D("#fde047", topY + 0.1);
+          spawnSpark3D("#fb923c", topY + 0.12);
+        } else if (activeAnim === "gas_toxic") {
+          spawnSmoke3D(st.result.color, topY + 0.12);
+          spawnSmoke3D("#ffffff", topY + 0.18);
+          spawnSpark3D(st.result.color, topY + 0.08);
+        } else if (activeAnim === "curdle" || activeAnim === "clean_clear") {
+          spawnParticle("crystal", "#fef3c7", topY * 0.9);
+        } else if (activeAnim === "fizz" || activeAnim === "electrolysis" || activeAnim === "battery_led" || activeAnim === "plating") {
+          spawnParticle("bubble", st.result.color, 0.16);
+          if (Math.random() < 0.5) spawnSmoke3D("#e0f2fe", topY + 0.1);
+        }
+      } else if (!st.running && st.heatLevel === 2 && currentFill > 0.1 && spawnAccum > 0.10) {
+        spawnAccum = 0;
+        spawnParticle("bubble", "#e0f2fe", 0.15);
+        spawnSmoke3D("#e0f2fe", Math.max(0.5, currentFill * 1.6));
+      } else if (!st.running && st.done && activeAnim === "gas_toxic" && spawnAccum > 0.12) {
+        spawnAccum = 0;
+        spawnSmoke3D(st.result.color, Math.max(0.4, currentFill * 1.5));
+      } else if (!st.running && st.done && activeAnim === "foam_erupt" && spawnAccum > 0.14) {
+        spawnAccum = 0;
+        spawnSmoke3D("#fef3c7", Math.max(0.6, currentFill * 1.65));
+      }
+
+      // Update active volumetric smoke sprites
+      for (var smj = 0; smj < smokePool.length; smj++) {
+        var sm = smokePool[smj];
+        if (!sm.active) continue;
+        sm.life += dt;
+        if (sm.life >= sm.maxLife) { sm.active = false; sm.sprite.visible = false; continue; }
+        var smp = sm.life / sm.maxLife;
+        sm.sprite.position.x += (sm.vx + Math.sin(t * 2.2 + smj) * 0.18) * dt;
+        sm.sprite.position.y += sm.vy * dt;
+        sm.sprite.position.z += sm.vz * dt;
+        sm.mat.rotation += sm.rotSpeed * dt;
+        sm.sprite.scale.setScalar(sm.baseScale * (1 + smp * 1.85));
+        sm.mat.opacity = Math.sin(smp * Math.PI) * 0.62;
+      }
+
+      // Update additive golden sparks
+      for (var skj = 0; skj < sparkPool.length; skj++) {
+        var sk = sparkPool[skj];
+        if (!sk.active) continue;
+        sk.life += dt;
+        if (sk.life >= sk.maxLife) { sk.active = false; sk.sprite.visible = false; continue; }
+        var skp = sk.life / sk.maxLife;
+        sk.sprite.position.x += sk.vx * dt;
+        sk.sprite.position.y += sk.vy * dt;
+        sk.sprite.position.z += sk.vz * dt;
+        sk.vy -= 2.4 * dt;
+        sk.sprite.scale.setScalar(sk.baseScale * (1 - skp * 0.55));
+        sk.mat.opacity = (1 - skp) * 0.95;
+      }
+
+      // Update active particles
+      for (var j = 0; j < particleData.length; j++) {
+        var pt = particleData[j];
+        if (!pt.active) continue;
+        pt.life += dt;
+        if (pt.life >= pt.maxLife) {
+          pt.active = false;
+          pt.mesh.visible = false;
+          continue;
+        }
+        var prog = pt.life / pt.maxLife;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        if (pt.mode === "foam") {
+          pt.mesh.scale.setScalar(pt.scale * (1 + prog * 0.9));
+          pt.mat.opacity = (1 - prog * prog) * 0.92;
+        } else if (pt.mode === "gas_toxic") {
+          pt.mesh.scale.setScalar(pt.scale * (1 + prog * 1.4));
+          pt.mat.opacity = (1 - prog) * 0.6;
+        } else {
+          pt.mat.opacity = (1 - prog) * 0.85;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    rafId = requestAnimationFrame(animate);
+
+    return function() {
+      cancelAnimationFrame(rafId);
+      if (ro) ro.disconnect();
+      window.removeEventListener("resize", syncSize);
+      try { renderer.dispose(); } catch (e) {}
+    };
+  }, []);
+
+  function onPointerDown(e) {
+    var pt = e.touches ? e.touches[0] : e;
+    camCtrlRef.current.dragging = true;
+    camCtrlRef.current.lastX = pt.clientX;
+    camCtrlRef.current.lastY = pt.clientY;
+  }
+
+  function onPointerMove(e) {
+    if (!camCtrlRef.current.dragging) return;
+    var pt = e.touches ? e.touches[0] : e;
+    var dx = pt.clientX - camCtrlRef.current.lastX;
+    var dy = pt.clientY - camCtrlRef.current.lastY;
+    camCtrlRef.current.lastX = pt.clientX;
+    camCtrlRef.current.lastY = pt.clientY;
+    camCtrlRef.current.targetTheta -= dx * 0.011;
+    camCtrlRef.current.targetPhi = Math.max(0.55, Math.min(1.48, camCtrlRef.current.targetPhi - dy * 0.008));
+  }
+
+  function onPointerUp() {
+    camCtrlRef.current.dragging = false;
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseDown={onPointerDown}
+      onMouseMove={onPointerMove}
+      onMouseUp={onPointerUp}
+      onMouseLeave={onPointerUp}
+      onTouchStart={onPointerDown}
+      onTouchMove={onPointerMove}
+      onTouchEnd={onPointerUp}
+      style={{
+        position: "relative",
+        width: "100%",
+        height: 295,
+        borderRadius: 16,
+        overflow: "hidden",
+        touchAction: "none",
+        cursor: "grab",
+        background: isLight
+          ? "radial-gradient(circle at 50% 35%, #dbeafe 0%, #bfdbfe 45%, #94a3b8 100%)"
+          : "radial-gradient(circle at 50% 35%, #111c36 0%, #070b18 65%, #03050c 100%)",
+        border: "1.5px solid " + (result && result.safety === "danger" ? "#ef4444" : "rgba(0,229,255,0.35)"),
+        boxShadow: result && result.safety === "danger"
+          ? "0 0 28px rgba(239,68,68,0.35), inset 0 0 24px rgba(239,68,68,0.18)"
+          : "0 10px 30px rgba(0,0,0,0.45), inset 0 0 24px rgba(0,229,255,0.08)"
+      }}
+    >
+      {!webglError ? (
+        <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
+      ) : (
+        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 12, padding: 16, textAlign: "center" }}>
+          <div style={{ fontSize: 48, marginBottom: 8 }}>⚗️</div>
+          <div>3D Lab Simulation Active (2D Compatibility Fallback)</div>
+        </div>
+      )}
+
+      {/* Top-Left 3D Engine Badge */}
+      <div style={{ position: "absolute", top: 10, left: 10, display: "flex", gap: 6, alignItems: "center", pointerEvents: "none" }}>
+        <span style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.78)", border: "1px solid rgba(0,229,255,0.45)", color: "#00e5ff", fontSize: 9, fontWeight: 900, letterSpacing: "0.06em" }}>
+          3D WEBGL LAB • DRAG TO ORBIT
+        </span>
+      </div>
+
+      {/* Top-Right Camera Controls */}
+      <div
+        onMouseDown={function(e){ e.stopPropagation(); }}
+        onTouchStart={function(e){ e.stopPropagation(); }}
+        style={{ position: "absolute", top: 8, right: 8, display: "flex", gap: 4 }}
+      >
+        <button onClick={function(){ zoomCamera(-0.7); }} title="Zoom In" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>+</button>
+        <button onClick={function(){ zoomCamera(0.7); }} title="Zoom Out" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>−</button>
+        <button onClick={resetCamera} title="Reset 3D View" style={{ padding: "0 7px", height: 26, borderRadius: 6, border: "1px solid rgba(0,229,255,0.35)", background: "rgba(10,14,28,0.78)", color: "#00e5ff", fontSize: 10, fontWeight: 800, cursor: "pointer" }}>↺</button>
+      </div>
+
+      {/* Danger Hazard Banner if Toxic Gas */}
+      {result && result.safety === "danger" && (
+        <div style={{ position: "absolute", top: 38, left: "50%", transform: "translateX(-50%)", padding: "4px 12px", borderRadius: 99, background: "rgba(220,38,38,0.92)", color: "#fff", fontSize: 10, fontWeight: 900, letterSpacing: "0.06em", whiteSpace: "nowrap", boxShadow: "0 0 16px rgba(239,68,68,0.8)", pointerEvents: "none" }}>
+          ☠️ TOXIC GAS ALERT — NEVER MIX AT HOME!
+        </div>
+      )}
+
+      {/* Bottom-Left Live Vessel Telemetry */}
+      <div style={{ position: "absolute", bottom: 8, left: 10, display: "flex", gap: 6, pointerEvents: "none" }}>
+        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: props.tempC > 60 ? "#fb923c" : props.tempC < 12 ? "#38bdf8" : "#e2e8f0" }}>
+          🌡️ {props.tempC.toFixed(0)}°C
+        </div>
+        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: pHColor(props.livePH) }}>
+          pH {props.livePH.toFixed(1)}
+        </div>
+        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: "#94a3b8" }}>
+          {bench.length}/4
+        </div>
+      </div>
+
+      {/* Bottom-Right Electrodes / Burner Status */}
+      <div style={{ position: "absolute", bottom: 8, right: 10, display: "flex", gap: 4, pointerEvents: "none" }}>
+        {heatLevel > 0 && (
+          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(249,115,22,0.22)", border: "1px solid #f97316", color: "#fdba74", fontSize: 9, fontWeight: 900 }}>
+            🔥 {heatLevel === 2 ? "800°C" : "350°C"}
+          </span>
+        )}
+        {electrodesOn && (
+          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(0,230,118,0.18)", border: "1px solid #00e676", color: "#00e676", fontSize: 9, fontWeight: 900 }}>
+            ⚡ DC ON
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══ REAL LAB VIEW (3D + REAL-LIFE EXPERIMENTS + HINGLISH TOGGLE) ═══ */
+function RealLabView(props) {
+  var T = props.T;
+  var [mode, setMode] = useState("all");
+  var [lang, setLang] = useState(function() {
+    try { return localStorage.getItem("labcraft_reallab_lang") || "hi"; } catch(e) { return "hi"; }
+  });
+  var [discovered, setDiscovered] = useState(function() {
+    try {
+      var s = localStorage.getItem("labcraft_reallab_found");
+      return s ? JSON.parse(s) : [];
+    } catch(e) { return []; }
+  });
+  var [bench, setBench] = useState([]);
+  var [heatLevel, setHeatLevel] = useState(0); // 0=off, 1=low, 2=roar
+  var [stirRpm, setStirRpm] = useState(0);
+  var [electrodesOn, setElectrodesOn] = useState(false);
+  var [running, setRunning] = useState(false);
+  var [done, setDone] = useState(false);
+  var [result, setResult] = useState(null);
+  var [pourTick, setPourTick] = useState(0);
+  var [pourColor, setPourColor] = useState("#38bdf8");
+  var [tagFilter, setTagFilter] = useState("All");
+  var [showRecipes, setShowRecipes] = useState(true);
+
+  useEffect(function() {
+    try { localStorage.setItem("labcraft_reallab_lang", lang); } catch(e) {}
+  }, [lang]);
+  useEffect(function() {
+    try { localStorage.setItem("labcraft_reallab_found", JSON.stringify(discovered)); } catch(e) {}
+  }, [discovered]);
+
+  var isHeated = heatLevel > 0;
+  var matchInfo = findRealLifeReaction(bench, isHeated, electrodesOn);
+  var activeMatch = matchInfo.match;
+  var matchHint = matchInfo.hint;
+
+  // Live temperature & pH calculation
+  var tempC = 25 + (heatLevel === 1 ? 65 : heatLevel === 2 ? 180 : 0);
+  if ((running || done) && result && typeof result.tempDelta === "number") {
+    tempC = Math.max(1, tempC + result.tempDelta);
+  }
+  var livePH = 7.0;
+  if ((running || done) && result && typeof result.pH === "number") {
+    livePH = result.pH;
+  } else if (bench.length > 0) {
+    var ids = bench.map(function(b){ return b.id; });
+    if (ids.indexOf("hcl") !== -1 || ids.indexOf("h2so4") !== -1) livePH = 1.8;
+    else if (ids.indexOf("lemon") !== -1 || ids.indexOf("vinegar") !== -1) livePH = 3.2;
+    else if (ids.indexOf("naoh") !== -1 || ids.indexOf("bleach") !== -1) livePH = 12.6;
+    else if (ids.indexOf("baking_soda") !== -1 || ids.indexOf("antacid") !== -1 || ids.indexOf("nh3") !== -1) livePH = 9.4;
+  }
+
+  function addRealItem(item) {
+    if (running) return;
+    if (bench.find(function(b){ return b.id === item.id; })) {
+      removeRealItem(item.id);
+      return;
+    }
+    if (bench.length >= 4) return;
+    setBench(function(prev){ return prev.concat(item); });
+    setPourColor(item.color);
+    setPourTick(function(n){ return n + 1; });
+    setResult(null);
+    setDone(false);
+    playPlop();
+    triggerHaptic("tick");
+  }
+
+  function removeRealItem(id) {
+    if (running) return;
+    setBench(function(prev){ return prev.filter(function(b){ return b.id !== id; }); });
+    setResult(null);
+    setDone(false);
+    playTick();
+  }
+
+  function clearBench() {
+    setBench([]);
+    setResult(null);
+    setDone(false);
+    setRunning(false);
+    setHeatLevel(0);
+    setStirRpm(0);
+    setElectrodesOn(false);
+    playTick();
+  }
+
+  function loadRecipePreset(rxn) {
+    var loaded = rxn.r.map(function(id) {
+      return REAL_LIFE_ITEMS.find(function(it){ return it.id === id; });
+    }).filter(Boolean);
+    setBench(loaded);
+    setHeatLevel(rxn.needsHeat ? 2 : 0);
+    setElectrodesOn(!!rxn.needsElectrodes);
+    setStirRpm(rxn.anim === "curdle" || rxn.anim === "clean_clear" ? 450 : 0);
+    setResult(null);
+    setDone(false);
+    setPourColor(loaded[0] ? loaded[0].color : "#38bdf8");
+    setPourTick(function(n){ return n + 1; });
+    playPlop();
+  }
+
+  function runRealReaction() {
+    if (!activeMatch || running) return;
+    var rxn = activeMatch;
+    setRunning(true);
+    setDone(false);
+    setResult(rxn);
+
+    if (rxn.anim === "foam_erupt") {
+      playFoamEruption();
+      triggerHaptic("explode");
+    } else if (rxn.safety === "danger" || rxn.anim === "gas_toxic") {
+      playWhoosh();
+      triggerHaptic("explode");
+    } else if (rxn.anim === "battery_led" || rxn.anim === "electrolysis" || rxn.anim === "plating") {
+      playGlowTone();
+      triggerHaptic("react");
+    } else {
+      playFizz();
+      triggerHaptic("react");
+    }
+
+    setTimeout(function() {
+      setRunning(false);
+      setDone(true);
+      setDiscovered(function(prev) {
+        return prev.indexOf(rxn.id) !== -1 ? prev : prev.concat(rxn.id);
+      });
+      if (rxn.safety !== "danger") {
+        try { triggerConfettiBurst(); } catch(e) {}
+      }
+    }, 2000);
+  }
+
+  var modeRxns = REAL_LIFE_RXNS.filter(function(r) {
+    return mode === "all" ? true : r.mode === mode;
+  });
+
+  var filteredItems = REAL_LIFE_ITEMS.filter(function(it) {
+    return tagFilter === "All" ? true : it.tag === tagFilter;
+  });
+
+  var isHi = lang === "hi";
+
+  return (
+    <div style={{ padding: "8px 12px 24px", maxWidth: 560, margin: "0 auto" }}>
+      {/* Top Banner + Language Toggle */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 900, color: "#00e5ff", letterSpacing: "0.04em" }}>
+            🔬 3D REAL LIFE LAB
+          </div>
+          <div style={{ fontSize: 10, color: T.textDim }}>
+            {discovered.length}/{REAL_LIFE_RXNS.length} Real-Life Experiments Discovered
+          </div>
+        </div>
+        <button
+          onClick={function(){ setLang(isHi ? "en" : "hi"); playTick(); }}
+          style={{
+            padding: "5px 10px",
+            borderRadius: 99,
+            border: "1px solid rgba(0,230,118,0.45)",
+            background: "rgba(0,230,118,0.12)",
+            color: "#00e676",
+            fontSize: 10,
+            fontWeight: 900,
+            cursor: "pointer",
+            fontFamily: "inherit"
+          }}
+        >
+          {isHi ? "🗣️ HINGLISH ON" : "🌐 ENGLISH ON"}
+        </button>
+      </div>
+
+      {/* Real-Life Mode Selector Pills */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 5, marginBottom: 8 }}>
+        {REAL_LIFE_MODES.map(function(m) {
+          var active = mode === m.id;
+          return (
+            <button
+              key={m.id}
+              onClick={function(){ setMode(m.id); playTick(); }}
+              style={{
+                padding: "7px 4px",
+                borderRadius: 9,
+                border: "1.5px solid " + (active ? "#00e5ff" : T.borderSoft),
+                background: active ? "rgba(0,229,255,0.14)" : T.surfaceAlt,
+                color: active ? "#00e5ff" : T.textDim,
+                cursor: "pointer",
+                fontFamily: "inherit",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 2
+              }}
+            >
+              <span style={{ fontSize: 15 }}>{m.icon}</span>
+              <span style={{ fontSize: 9, fontWeight: 800, whiteSpace: "nowrap" }}>{m.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 3D Three.js Interactive Lab Stage */}
+      <ThreeRealLabStage
+        bench={bench}
+        reaction={activeMatch}
+        running={running}
+        done={done}
+        result={result}
+        heatLevel={heatLevel}
+        stirRpm={stirRpm}
+        electrodesOn={electrodesOn}
+        pourTick={pourTick}
+        pourColor={pourColor}
+        tempC={tempC}
+        livePH={livePH}
+        T={T}
+      />
+
+      {/* Selected Vessel Chips (up to 4!) */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 8, minHeight: 30 }}>
+        {bench.length === 0 ? (
+          <span style={{ fontSize: 11, color: T.textDim }}>
+            {isHi ? "👇 नीचे से 2–4 घरेलू या लैब चीजें चुनें, या किसी Guided Experiment पर टैप करें:" : "👇 Pick 2–4 items below, or tap any Guided Real-Life Experiment:"}
+          </span>
+        ) : (
+          bench.map(function(b) {
+            return (
+              <button
+                key={b.id}
+                onClick={function(){ removeRealItem(b.id); }}
+                style={{
+                  display: "inline-flex", alignItems: "center", gap: 5,
+                  padding: "4px 9px", borderRadius: 99,
+                  background: "rgba(0,229,255,0.12)", border: "1px solid rgba(0,229,255,0.4)",
+                  color: T.text, fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit"
+                }}
+              >
+                <span>{b.icon}</span>
+                <span>{b.name}</span>
+                <span style={{ color: "#f87171", fontWeight: 900 }}>✕</span>
+              </button>
+            );
+          })
+        )}
+        {bench.length > 0 && (
+          <button
+            onClick={clearBench}
+            style={{ marginLeft: "auto", padding: "4px 9px", borderRadius: 99, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.12)", color: "#f87171", fontSize: 10, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Empty Beaker
+          </button>
+        )}
+      </div>
+
+      {/* 3D Apparatus Controls: Burner + Stirrer + Electrodes */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 }}>
+        {/* 3D Bunsen Burner */}
+        <button
+          onClick={function(){ setHeatLevel(function(h){ return (h + 1) % 3; }); playFlameCrackle(); }}
+          style={{
+            padding: "8px 6px", borderRadius: 9, cursor: "pointer", fontFamily: "inherit",
+            background: heatLevel > 0 ? "rgba(249,115,22,0.18)" : T.surfaceAlt,
+            border: "1.5px solid " + (heatLevel > 0 ? "#f97316" : T.borderSoft),
+            color: heatLevel > 0 ? "#fdba74" : T.textDim,
+            fontSize: 10, fontWeight: 900
+          }}
+        >
+          🔥 {heatLevel === 0 ? "HEAT: OFF" : heatLevel === 1 ? "HEAT: LOW" : "HEAT: ROAR"}
+        </button>
+
+        {/* 3D Electrodes & LED Rig */}
+        <button
+          onClick={function(){ setElectrodesOn(!electrodesOn); playTick(); }}
+          style={{
+            padding: "8px 6px", borderRadius: 9, cursor: "pointer", fontFamily: "inherit",
+            background: electrodesOn ? "rgba(0,230,118,0.16)" : T.surfaceAlt,
+            border: "1.5px solid " + (electrodesOn ? "#00e676" : T.borderSoft),
+            color: electrodesOn ? "#00e676" : T.textDim,
+            fontSize: 10, fontWeight: 900
+          }}
+        >
+          ⚡ {electrodesOn ? "ELECTRODES ON" : "ELECTRODES OFF"}
+        </button>
+
+        {/* 3D Magnetic Stirrer */}
+        <button
+          onClick={function(){ setStirRpm(function(s){ return s === 0 ? 600 : 0; }); playTick(); }}
+          style={{
+            padding: "8px 6px", borderRadius: 9, cursor: "pointer", fontFamily: "inherit",
+            background: stirRpm > 0 ? "rgba(168,85,247,0.18)" : T.surfaceAlt,
+            border: "1.5px solid " + (stirRpm > 0 ? "#a855f7" : T.borderSoft),
+            color: stirRpm > 0 ? "#d8b4fe" : T.textDim,
+            fontSize: 10, fontWeight: 900
+          }}
+        >
+          🌀 {stirRpm > 0 ? "STIR: 600 RPM" : "STIRRER: OFF"}
+        </button>
+      </div>
+
+      {/* Smart Guidance Banner & MIX Button */}
+      <div style={{ marginTop: 8 }}>
+        {matchHint && matchHint.type === "heat" && (
+          <div style={{ padding: "6px 10px", marginBottom: 6, borderRadius: 8, background: "rgba(245,158,11,0.15)", border: "1px solid #f59e0b", color: "#fbbf24", fontSize: 11, fontWeight: 800, textAlign: "center" }}>
+            🔥 {isHi ? "इस रिएक्शन के लिए HEAT चाहिए! ऊपर 'HEAT' बटन दबाएं।" : "This reaction needs HEAT! Tap the HEAT button above."}
+          </div>
+        )}
+        {matchHint && matchHint.type === "electrodes" && (
+          <div style={{ padding: "6px 10px", marginBottom: 6, borderRadius: 8, background: "rgba(0,230,118,0.15)", border: "1px solid #00e676", color: "#00e676", fontSize: 11, fontWeight: 800, textAlign: "center" }}>
+            ⚡ {isHi ? "बैटरी/इलेक्ट्रोलिसिस के लिए 'ELECTRODES' चालू करें!" : "Turn ON 'ELECTRODES' above to run current through the cell!"}
+          </div>
+        )}
+        {matchHint && matchHint.type === "add_more" && (
+          <div style={{ padding: "6px 10px", marginBottom: 6, borderRadius: 8, background: "rgba(56,189,248,0.14)", border: "1px solid rgba(56,189,248,0.45)", color: "#7dd3fc", fontSize: 11, fontWeight: 700, textAlign: "center" }}>
+            💡 {isHi ? "3-Part Combo Tip: इसमें " + matchHint.missing.join(", ").toUpperCase() + " और डालें (" + matchHint.rxn.name + ")!" : "3-Part Combo Tip: Add " + matchHint.missing.join(", ").toUpperCase() + " for " + matchHint.rxn.name + "!"}
+          </div>
+        )}
+
+        <button
+          onClick={runRealReaction}
+          disabled={!activeMatch || running}
+          style={{
+            width: "100%",
+            padding: "12px",
+            borderRadius: 10,
+            border: "none",
+            fontFamily: "inherit",
+            fontSize: 13,
+            fontWeight: 900,
+            letterSpacing: "0.06em",
+            cursor: activeMatch && !running ? "pointer" : "default",
+            background: activeMatch && !running
+              ? (activeMatch.safety === "danger" ? "linear-gradient(135deg,#ef4444,#b91c1c)" : "linear-gradient(135deg,#00e676,#00b248)")
+              : "rgba(255,255,255,0.06)",
+            color: activeMatch && !running ? (activeMatch.safety === "danger" ? "#fff" : "#000") : T.textMute,
+            boxShadow: activeMatch && !running ? "0 0 20px rgba(0,230,118,0.35)" : "none"
+          }}
+        >
+          {running
+            ? "⚡ SIMULATING IN 3D..."
+            : activeMatch
+              ? (activeMatch.safety === "danger" ? "⚠️ SIMULATE HAZARD: " + activeMatch.name : "▶ MIX & REACT: " + activeMatch.name)
+              : (bench.length < 2 ? "SELECT 2 TO 4 ITEMS TO REACT" : "NO MATCH YET — TRY A PRESET BELOW")}
+        </button>
+      </div>
+
+      {/* Detailed Real-Life Result Card */}
+      {result && done && (
+        <div style={{
+          marginTop: 10,
+          padding: 12,
+          borderRadius: 12,
+          background: result.safety === "danger" ? "rgba(127,29,29,0.28)" : T.surfaceAlt,
+          border: "1.5px solid " + (result.safety === "danger" ? "#ef4444" : result.color),
+          animation: "fadeUp 0.35s ease-out"
+        }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 900, color: result.safety === "danger" ? "#f87171" : "#00e5ff", letterSpacing: "0.06em" }}>
+                {result.category.toUpperCase()}
+              </div>
+              <h3 style={{ margin: "2px 0 0", fontSize: 15, fontWeight: 900, color: T.text }}>
+                {isHi ? result.nameHi : result.name}
+              </h3>
+            </div>
+            <span style={{
+              padding: "3px 8px", borderRadius: 6, fontSize: 9, fontWeight: 900,
+              background: result.safety === "danger" ? "#ef4444" : result.safety === "caution" ? "rgba(245,158,11,0.2)" : "rgba(0,230,118,0.18)",
+              color: result.safety === "danger" ? "#fff" : result.safety === "caution" ? "#fbbf24" : "#00e676"
+            }}>
+              {result.safety.toUpperCase()}
+            </span>
+          </div>
+
+          <div style={{ marginTop: 8, padding: "7px 9px", borderRadius: 8, background: "rgba(0,229,255,0.07)", border: "1px solid rgba(0,229,255,0.2)", fontSize: 12, color: "#7dd3fc", fontWeight: 700 }}>
+            {result.eq}
+          </div>
+
+          <div style={{ marginTop: 8 }}>
+            <div style={{ fontSize: 10, fontWeight: 900, color: "#93c5fd" }}>{isHi ? "विज्ञान (Science):" : "What Happened:"}</div>
+            <p style={{ margin: "2px 0 0", fontSize: 12, lineHeight: 1.45, color: T.text }}>{isHi ? result.explainHi : result.explain}</p>
+          </div>
+
+          <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "rgba(0,230,118,0.08)", border: "1px solid rgba(0,230,118,0.25)" }}>
+            <div style={{ fontSize: 10, fontWeight: 900, color: "#00e676" }}>🌍 {isHi ? "असली जिंदगी में उपयोग / फायदा:" : "REAL-LIFE USE & BENEFIT:"}</div>
+            <p style={{ margin: "2px 0 0", fontSize: 12, lineHeight: 1.45, color: T.text }}>{isHi ? result.realLifeHi : result.realLife}</p>
+          </div>
+
+          <div style={{ marginTop: 6, fontSize: 11, fontWeight: 700, color: result.safety === "danger" ? "#fca5a5" : "#fbbf24" }}>
+            🛡️ {isHi ? result.safetyNoteHi : result.safetyNote}
+          </div>
+        </div>
+      )}
+
+      {/* Reagent Shelf Filter + Grid */}
+      <div style={{ marginTop: 12 }}>
+        <div style={{ display: "flex", gap: 5, overflowX: "auto", paddingBottom: 6 }}>
+          {["All", "Kitchen", "Home", "Indicator", "Lab", "Metal"].map(function(tg) {
+            var active = tagFilter === tg;
+            return (
+              <button
+                key={tg}
+                onClick={function(){ setTagFilter(tg); playTick(); }}
+                style={{
+                  padding: "4px 10px", borderRadius: 99, fontSize: 10, fontWeight: 800,
+                  border: "1px solid " + (active ? "#00e5ff" : T.borderSoft),
+                  background: active ? "rgba(0,229,255,0.16)" : T.surfaceAlt,
+                  color: active ? "#00e5ff" : T.textDim,
+                  cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit"
+                }}
+              >
+                {tg}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6, maxHeight: 205, overflowY: "auto", padding: 2 }}>
+          {filteredItems.map(function(item) {
+            var selected = !!bench.find(function(b){ return b.id === item.id; });
+            return (
+              <button
+                key={item.id}
+                onClick={function(){ addRealItem(item); }}
+                style={{
+                  position: "relative",
+                  padding: "7px 4px",
+                  borderRadius: 9,
+                  background: selected ? "rgba(0,229,255,0.2)" : T.surfaceAlt,
+                  border: "1.5px solid " + (selected ? "#00e5ff" : T.borderSoft),
+                  display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
+                  cursor: "pointer", fontFamily: "inherit",
+                  opacity: (!selected && bench.length >= 4) ? 0.45 : 1
+                }}
+              >
+                {selected && (
+                  <span style={{ position: "absolute", top: 2, right: 3, fontSize: 9, color: "#00e5ff", fontWeight: 900 }}>✓</span>
+                )}
+                <span style={{ fontSize: 17 }}>{item.icon}</span>
+                <span style={{ fontSize: 10, fontWeight: 800, color: item.color, textAlign: "center", lineHeight: 1.1 }}>{item.name}</span>
+                <span style={{ fontSize: 8, color: T.textMute }}>{item.formula}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Guided Real-Life Experiments Directory (1-Tap Load into 3D Beaker) */}
+      <div style={{ marginTop: 12 }}>
+        <button
+          onClick={function(){ setShowRecipes(!showRecipes); playTick(); }}
+          style={{
+            width: "100%", padding: "8px 10px", borderRadius: 8,
+            background: "rgba(0,229,255,0.08)", border: "1px dashed rgba(0,229,255,0.35)",
+            color: "#00e5ff", fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
+          }}
+        >
+          {showRecipes ? "▲ HIDE GUIDED REAL-LIFE EXPERIMENTS (" + modeRxns.length + ")" : "▼ SHOW GUIDED REAL-LIFE EXPERIMENTS (" + modeRxns.length + ")"}
+        </button>
+
+        {showRecipes && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+            {modeRxns.map(function(rxn) {
+              var isFound = discovered.indexOf(rxn.id) !== -1;
+              return (
+                <div
+                  key={rxn.id}
+                  onClick={function(){ loadRecipePreset(rxn); }}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 10,
+                    background: rxn.safety === "danger" ? "rgba(239,68,68,0.08)" : T.surfaceAlt,
+                    border: "1px solid " + (rxn.safety === "danger" ? "rgba(239,68,68,0.35)" : (isFound ? "rgba(0,230,118,0.35)" : T.borderSoft)),
+                    display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+                    cursor: "pointer"
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontSize: 11, fontWeight: 900, color: rxn.safety === "danger" ? "#f87171" : T.text }}>
+                        {isFound ? "✅ " : ""}{isHi ? rxn.nameHi : rxn.name}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10, color: T.textDim, marginTop: 2 }}>
+                      {rxn.r.map(function(id){
+                        var it = REAL_LIFE_ITEMS.find(function(x){return x.id===id});
+                        return it ? (it.icon + " " + it.name) : id;
+                      }).join(" + ")}
+                      {rxn.needsHeat ? " + 🔥 Heat" : ""}
+                      {rxn.needsElectrodes ? " + ⚡ Electrodes" : ""}
+                    </div>
+                  </div>
+                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "rgba(0,229,255,0.14)", color: "#00e5ff", fontSize: 9, fontWeight: 900, flexShrink: 0 }}>
+                    LOAD 3D
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -9968,6 +12205,7 @@ function LabCraft(props) {
       <div style={{ display:"flex",borderBottom:"1px solid "+T.headerBorder,overflowX:"auto" }}>
         {[
           ["lab","Lab"],
+          ["reallab","🔬 Real Lab"],
           ["chemle","🧪 Chemle"],
           ["periodic","Table"],
           ["mole","🐹 Mole Day"],
@@ -9985,6 +12223,7 @@ function LabCraft(props) {
               </React.Fragment>
       )}
 
+      {tab === "reallab" && <RealLabView T={T}/>}
       {tab === "chemle" && <ChemleView T={T} onOpenPeriodic={function(){setTab("periodic");}}/>}
       {tab === "periodic" && <PTView T={T}/>}
       {tab === "mole" && <MoleHubView T={T}/>}
@@ -10258,7 +12497,14 @@ function LabCraft(props) {
           {tab === "lab" && <span style={{ position: "absolute", bottom: -4, width: 22, height: 2, background: T.isLight ? "#00838f" : "#00e5ff", borderRadius: 1, boxShadow: T.isLight ? "0 0 6px rgba(0,131,143,.5)" : "0 0 8px #00e5ff" }}></span>}
         </button>
 
-        {/* Tab 2: Reactions */}
+        {/* Tab 2: Real Lab (3D Three.js) */}
+        <button onClick={function(){ setTab("reallab"); playTick(); }} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", color: tab === "reallab" ? (T.isLight ? "#00838f" : "#00e5ff") : (T.isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.45)"), cursor: "pointer", position: "relative" }}>
+          <span style={{ fontSize: 18 }}>🔬</span>
+          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.04em", marginTop: 2 }}>Real Lab</span>
+          {tab === "reallab" && <span style={{ position: "absolute", bottom: -4, width: 22, height: 2, background: T.isLight ? "#00838f" : "#00e5ff", borderRadius: 1, boxShadow: T.isLight ? "0 0 6px rgba(0,131,143,.5)" : "0 0 8px #00e5ff" }}></span>}
+        </button>
+
+        {/* Tab 3: Reactions */}
         <button onClick={function(){ setTab("log"); playTick(); }} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", color: tab === "log" ? (T.isLight ? "#00838f" : "#00e5ff") : (T.isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.45)"), cursor: "pointer", position: "relative" }}>
           <span style={{ fontSize: 18 }}>📖</span>
           <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", marginTop: 2 }}>Reactions</span>
@@ -10330,6 +12576,28 @@ function MainMenu(props) {
           animation:"glow 2.2s ease-in-out infinite"
         }}
       >▶ PLAY LAB</button>
+
+      <button
+        onClick={props.onOpenRealLab}
+        style={{
+          marginTop: 12, padding: "10px 14px",
+          background: isLight ? "linear-gradient(135deg,rgba(0,229,255,.14),rgba(14,165,233,.14))" : "linear-gradient(135deg,rgba(0,229,255,.18),rgba(56,189,248,.16))",
+          border: "1.5px solid rgba(0,229,255,.55)", borderRadius: 12,
+          cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 10,
+          maxWidth: 320, width: "100%", boxShadow: "0 2px 16px rgba(0,229,255,.22)"
+        }}
+      >
+        <span style={{ fontSize: 24, animation: "float 2.2s ease-in-out infinite" }}>🔬</span>
+        <div style={{ textAlign: "left", minWidth: 0, flex: 1 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <span style={{ fontSize: 8, fontWeight: 900, color: "#00e5ff", letterSpacing: 0.8, background: "rgba(0,229,255,.22)", padding: "1px 5px", borderRadius: 4 }}>3D THREE.JS</span>
+            <span style={{ fontSize: 8, color: isLight ? "#b45309" : "#ffd700", fontWeight: 800 }}>★ REAL LIFE</span>
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 900, color: isLight ? "#1a1f2c" : "#fff", marginTop: 2 }}>REAL LAB • Ghar Ka Lab & Safety</div>
+          <div style={{ fontSize: 10, color: subColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>3D Beaker • Food Purity • Electrolysis • Hinglish</div>
+        </div>
+        <span style={{ fontSize: 13, color: "#00e5ff", fontWeight: 900 }}>➔</span>
+      </button>
 
             <button
         onClick={props.onOpenChemle}
@@ -10813,11 +13081,20 @@ function App() {
     }, 50);
   }, []);
 
+  const handleOpenRealLab = useCallback(function() {
+    setInitialTab("reallab");
+    setScreen("loading");
+    setTimeout(function() {
+      setScreen("lab");
+    }, 50);
+  }, []);
+
   return (
     <React.Fragment>
       {screen === "menu" && (
         <MainMenu
           onPlay={handlePlay}
+          onOpenRealLab={handleOpenRealLab}
           onOpenMole={handleOpenMole}
           onOpenPeriodic={handleOpenPeriodic}
           onOpenChemle={handleOpenChemle}
