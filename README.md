@@ -1,175 +1,119 @@
-# Chemistry Lab - Android App
+# Lab Craft - Android App
 
-## Setup Instructions for Android Studio
+Interactive chemistry lab simulator for Android featuring a full periodic table, 2D & 3D lab experiments, chemical reactions, daily puzzles, quizzes, and achievements.
 
-### Step 1: Extract the ZIP
-Unzip `ChemistryLab.zip` to any folder on your computer.
+- **App Name:** Lab Craft
+- **Package ID:** `com.royals.labcraft`
+- **Version:** `v2.9.1` (`versionCode 21`)
+- **Play Store:** https://play.google.com/store/apps/details?id=com.royals.labcraft
 
-### Step 2: Open in Android Studio
-1. Open Android Studio
-2. Click **File > Open**
-3. Navigate to the extracted `ChemistryLab` folder
-4. Click **OK**
-5. Wait for Gradle sync to finish (may take 2-3 minutes first time)
+## Requirements & SDK Configuration
 
-### Step 3: Fix Gradle Version (if needed)
-If Android Studio shows a Gradle version error:
-1. Go to **File > Project Structure > Project**
-2. Set **Gradle Version** to `8.2`
-3. Set **Android Gradle Plugin Version** to `8.2.0`
-4. Click **Apply > OK**
-
-### Step 4: Run the App
-1. Connect your Android phone via USB (enable USB Debugging in Developer Options)
-   - OR use the built-in emulator (AVD Manager > Create Virtual Device)
-2. Click the green **Run** button (or Shift+F10)
-3. Select your device
-4. App will install and launch!
-
-### Step 5: Build APK for sharing
-1. Go to **Build > Build Bundle(s) / APK(s) > Build APK(s)**
-2. Wait for build to complete
-3. Click **locate** in the notification
-4. APK will be at: `app/build/outputs/apk/debug/app-debug.apk`
-5. Share this APK file with anyone!
-
----
+- **Android Studio:** Ladybug (2024.2) or newer
+- **Android Gradle Plugin:** `8.7.0`
+- **Kotlin:** `1.9.24`
+- **compileSdk:** `36`
+- **targetSdk:** `36`
+- **minSdk:** `24` (Android 7.0+)
+- **JDK:** 17+
 
 ## Project Structure
 
-```
+```text
 ChemistryLab/
-├── build.gradle              # Root build config
-├── settings.gradle           # Project settings
-├── gradle.properties         # Gradle settings
-├── gradle/wrapper/           # Gradle wrapper
-├── README.md                 # This file
+├── build.gradle                      # Root build config (AGP 8.7.0, Kotlin 1.9.24)
+├── settings.gradle                   # Project settings
+├── gradle.properties                 # Gradle settings
+├── gradle/wrapper/                   # Gradle wrapper
+├── README.md                         # This file
 └── app/
-    ├── build.gradle          # App build config
-    ├── proguard-rules.pro    # ProGuard rules
+    ├── build.gradle                  # App build config, AdMob & Billing deps
+    ├── proguard-rules.pro            # ProGuard/R8 rules
     └── src/main/
         ├── AndroidManifest.xml
-        ├── java/com/chemlab/app/
-        │   └── MainActivity.kt    # Main activity with WebView
+        ├── java/com/royals/labcraft/
+        │   ├── MainActivity.kt       # Main activity hosting WebView, Ads & Billing bridge
+        │   └── BillingManager.kt     # Google Play Billing (Pro monthly & lifetime)
         ├── assets/
-        │   └── index.html         # The chemistry lab app (HTML+React)
+        │   ├── index.html            # Complete Lab Craft web app
+        │   └── vendor/               # Locally bundled offline libraries
+        │       ├── react.production.min.js
+        │       ├── react-dom.production.min.js
+        │       ├── babel.min.js
+        │       └── three.min.js
         └── res/
-            ├── drawable/           # App icon vector
-            ├── values/             # Colors, strings, themes
-            └── mipmap-*/           # App icons
+            ├── drawable/             # Vector drawables
+            ├── values/               # Colors, strings, themes
+            └── mipmap-*/             # App icons
 ```
 
 ## How It Works
 
-The app uses a **WebView** to load a self-contained HTML file that includes:
-- React 18 (loaded from CDN on first launch)
-- The complete Chemistry Lab with all features
-- Periodic Table (118 elements)
-- 30 chemical reactions
-- Achievements, sound effects, timed challenges
+The app hosts a self-contained **WebView** application loaded from `app/src/main/assets/index.html`.
 
-## Requirements
+All frontend runtime dependencies are **bundled locally** under `app/src/main/assets/vendor/` so the app works completely offline with no CDN required:
+- `react.production.min.js`
+- `react-dom.production.min.js`
+- `babel.min.js`
+- `three.min.js`
 
-- Android Studio Hedgehog (2023.1) or newer
-- Android SDK 34
-- Min Android version: 7.0 (API 24)
-- Internet needed for first launch (to load React from CDN)
+### Monetization & Native Integrations
 
-## Making It Work Offline
+- **AdMob:** `com.google.android.gms:play-services-ads:23.6.0` (test ad unit IDs in `debug`, production IDs in `release`)
+- **Google Play Billing:** `com.android.billingclient:billing:8.3.0` (`labcraft_pro_monthly` subscription and `labcraft_pro_lifetime` one-time purchase)
 
-To make the app work 100% offline, download these files and put them in the `assets` folder:
-1. `react.production.min.js` from https://unpkg.com/react@18/umd/react.production.min.js
-2. `react-dom.production.min.js` from https://unpkg.com/react-dom@18/umd/react-dom.production.min.js
-3. `babel.min.js` from https://unpkg.com/@babel/standalone@7/babel.min.js
+## Setup & Running in Android Studio
 
-Then update `index.html` to use local paths:
-```html
-<script src="react.production.min.js"></script>
-<script src="react-dom.production.min.js"></script>
-<script src="babel.min.js"></script>
-```
+1. Open Android Studio and choose **File > Open**, then select this project directory.
+2. Wait for Gradle sync to complete.
+3. Connect an Android device via USB (with USB Debugging enabled) or start an emulator (API 24+).
+4. Click **Run** (`Shift+F10`) to install and launch the app.
 
-## 🚀 Automated Build & Release (CI/CD)
+## Building & Releasing
 
-The app is fully configured for **automated building, signing, and releasing** both locally and in the cloud via GitHub Actions.
+### Debug APK (via Android Studio)
+- Go to **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
+- Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-### 🌐 Method 1: Cloud Automation via GitHub Actions (Zero Local Setup)
-Whenever you want to release a new version:
-1. **Option A (Automatic via Git Tag)**:
+### Automated Build & Release (CI/CD)
+
+#### Method 1: GitHub Actions
+1. **Automatic via Git Tag:**
    ```bash
-   git tag v2.4
-   git push origin v2.4
+   git tag v2.9.1
+   git push origin v2.9.1
    ```
-   GitHub Actions will automatically build signed `.apk` and `.aab` files, create an official GitHub Release, and attach the download links!
+   GitHub Actions builds signed `.apk` and `.aab` artifacts and attaches them to a GitHub Release.
+2. **Manual Trigger:**
+   - Open the repository **Actions** tab, select **Build & Release Android App**, and click **Run workflow**.
 
-2. **Option B (1-Click UI via GitHub)**:
-   - Go to your repository on GitHub: `https://github.com/ssilu07/chemistryLab`
-   - Click the **Actions** tab.
-   - Select **Build & Release Android App** on the left.
-   - Click **Run workflow** -> **Run workflow**.
+To configure signing secrets in GitHub Actions:
+```powershell
+.\scripts\export-keystore-secret.ps1
+```
+Add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` under repository **Settings > Secrets and variables > Actions**.
 
-3. **Setting Up Production Signing Secrets (1-Minute Setup)**:
-   Run the helper script on your PC:
-   ```powershell
-   .\scripts\export-keystore-secret.ps1
-   ```
-   This will automatically copy your keystore to your clipboard! Then:
-   - Go to [GitHub Repository Secrets](https://github.com/ssilu07/chemistryLab/settings/secrets/actions)
-   - Add:
-     - `KEYSTORE_BASE64`: Paste your clipboard (Ctrl+V)
-     - `KEYSTORE_PASSWORD`: `8750257510`
-     - `KEY_ALIAS`: `key0`
-     - `KEY_PASSWORD`: `8750257510`
-
----
-
-### 💻 Method 2: Local 1-Click Release Script
-Run the automated release script on your PC:
-- **Windows Double-Click**: Double-click [release.bat](file:///d:/htmlgames/ChemistryLab/release.bat)
-- **PowerShell**:
+#### Method 2: Local Release Script
+- Double-click [release.bat](file:///d:/htmlgames/ChemistryLab/release.bat), or run in PowerShell:
   ```powershell
-  # Interactive mode (asks whether to bump version):
   .\scripts\release.ps1
-
-  # Or automatic bump:
+  # Or with an automatic bump:
   .\scripts\release.ps1 -Bump minor
   ```
-**What it does automatically:**
-1. Auto-increments `versionCode` and `versionName` in `app/build.gradle`.
-2. Compiles and signs both **Release APK** (for direct install) and **Release AAB** (for Play Store).
-3. Renames and packages outputs with version number into `release-outputs/v<version>/`.
-4. Generates SHA256 integrity checksums.
-5. Commits to git, creates a git tag, and pushes to GitHub (which triggers the GitHub Release online).
-
----
+The script increments `versionCode` and `versionName` in `app/build.gradle`, compiles and signs both Release APK and Release AAB, packages outputs into `release-outputs/v<version>/`, generates SHA256 checksums, commits, tags, and pushes to GitHub.
 
 ## Features
 
-- 🧪 24 chemicals with real properties
-- ⚗️ 30 chemical reactions with equations
-- ⚛️ Full periodic table (118 elements)
-- 🔥 Bunsen burner toggle
-- 🌡️ pH scale, temperature, reaction speed
-- 🛡️ Safety warnings
-- 💡 Hint system (green glow for compatible items)
-- 📋 Experiment log with progress tracking
-- 🎯 8 quest challenges
-- 🏅 11 achievement badges
-- 🔊 Sound effects
-- ⏱️ 60-second timed challenge mode
-- 📊 Stats and leaderboard
+- Full interactive Periodic Table (118 elements) with mnemonic tricks & quizzes
+- 2D & 3D Chemistry Lab simulators powered by Three.js
+- Chemical reactions with equations, pH scale, temperature, and safety warnings
+- Bunsen burner, hints, experiment log, and Discovery Codex
+- Daily CHEMLE mystery element puzzle with streaks & emoji share cards
+- Mega FX Studio (Elephant Toothpaste, Luminol Glow, Thermite, and more)
+- Quest challenges, Lab Case Files, achievements, and sound effects
 
 ## Troubleshooting
 
-**App shows blank screen:**
-- Check internet connection (needed for first CDN load)
-- Make sure WebView is enabled on your device
-
-**Gradle sync fails:**
-- Update Android Studio to latest version
-- Go to File > Invalidate Caches and Restart
-
-**Build fails:**
-- Make sure JDK 17+ is installed
-- Check SDK Manager has SDK 34 installed
-# chemistryLab
+- **App shows a blank screen:** Ensure Android System WebView is enabled and up to date on the device.
+- **Gradle sync fails:** Use Android Studio Ladybug (2024.2)+ with JDK 17+, then run **File > Invalidate Caches and Restart**.
+- **Build fails:** Verify that Android SDK `36` is installed in the SDK Manager.

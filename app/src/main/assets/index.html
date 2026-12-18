@@ -234,6 +234,13 @@ function triggerHaptic(type) {
 var _lastAdTime = 0;
 var _reactionsSinceAd = 0;
 var _sessionStartTime = Date.now();
+var _lastUserTouchTime = 0;
+var _pendingInterstitialTimer = null;
+try {
+  window.addEventListener("pointerdown", function() { _lastUserTouchTime = Date.now(); }, { passive: true, capture: true });
+  window.addEventListener("touchstart", function() { _lastUserTouchTime = Date.now(); }, { passive: true, capture: true });
+} catch(e) {}
+
 function isProUnlocked() {
   try {
     if (window._labCraftIsPro) return true;
@@ -251,27 +258,51 @@ function preloadInterstitial() {
     } catch(e) {}
   }
 }
+function isInterstitialAdReady() {
+  if (isProUnlocked()) return false;
+  if (window.Android && typeof window.Android.isInterstitialReady === "function") {
+    try {
+      return !!window.Android.isInterstitialReady();
+    } catch(e) {}
+  }
+  return false;
+}
 function maybeShowInterstitial(force) {
   if (isProUnlocked()) return;
   _reactionsSinceAd++;
   var now = Date.now();
-  if (_reactionsSinceAd === 1) {
+  // Preload on the 2nd qualifying milestone instead of 1st to avoid wasted loads on short sessions
+  if (!force && _reactionsSinceAd === 2) {
     preloadInterstitial();
   }
   var minSessionElapsed = (now - _sessionStartTime) > 25000;
   var cooldownElapsed = _lastAdTime === 0 ? minSessionElapsed : (now - _lastAdTime > 45000);
   var forceCooldownOk = _lastAdTime === 0 ? minSessionElapsed : (now - _lastAdTime > 25000);
-  if ((force && forceCooldownOk) || (_reactionsSinceAd >= 3 && cooldownElapsed)) {
+  var shouldShow = (force && forceCooldownOk) || (_reactionsSinceAd >= 3 && cooldownElapsed);
+  if (!shouldShow) return;
+  if (!isInterstitialAdReady()) return;
+  if (_pendingInterstitialTimer) {
+    clearTimeout(_pendingInterstitialTimer);
+    _pendingInterstitialTimer = null;
+  }
+  // Brief delay lets the user's finger lift and prevents accidental clicks on tap transitions
+  var delayMs = force ? 420 : 650;
+  _pendingInterstitialTimer = setTimeout(function() {
+    _pendingInterstitialTimer = null;
+    if (isProUnlocked()) return;
+    var tNow = Date.now();
+    // Skip non-forced ads if user is actively tapping/dragging right now
+    if (!force && (tNow - _lastUserTouchTime) < 600) return;
     if (window.Android && typeof window.Android.showInterstitialAd === "function") {
       try {
         var shown = window.Android.showInterstitialAd();
         if (shown) {
-          _lastAdTime = now;
+          _lastAdTime = tNow;
           _reactionsSinceAd = 0;
         }
       } catch(e) {}
     }
-  }
+  }, delayMs);
 }
 
 
@@ -2674,8 +2705,8 @@ function shareElementTrick(el, m) {
     "👉 \"" + m.hindi + "\"\n\n" +
     "📍 \"" + m.elementWord + "\" = #" + el.n + " " + el.s + " (" + el.name + ")\n\n" +
     "💡 Pro-Tip: " + m.tip + "\n\n" +
-    "🧪 Periodic Table yaad karne ke dhansu tarike & 50+ Chemistry experiments in LabCraft!\n" +
-    "Play LabCraft here: https://github.com/ssilu07/chemistryLab";
+    "🧪 Easy ways to memorize the Periodic Table & 50+ Chemistry experiments in LabCraft!\n" +
+    "Play LabCraft here: https://play.google.com/store/apps/details?id=com.royals.labcraft";
   shareToSocial(shareText, "Periodic Table Desi Trick: " + el.name);
 }
 
@@ -2686,7 +2717,7 @@ function shareGroupTrick(g) {
     "👉 \"" + g.hindi + "\"\n\n" +
     "🔍 Breakdown:\n" + breakdown + "\n\n" +
     "💡 Tip: " + g.tip + "\n\n" +
-    "🧪 Free Lab & 118 Elements Simulator - LabCraft:\nhttps://github.com/ssilu07/chemistryLab";
+    "🧪 Free Lab & 118 Elements Simulator - LabCraft:\nhttps://play.google.com/store/apps/details?id=com.royals.labcraft";
   shareToSocial(shareText, "Periodic Table Desi Trick: " + g.group);
 }
 
@@ -3084,9 +3115,9 @@ function DesiMnemonicsModal(props) {
                 {/* 1-Click WhatsApp Score Share */}
                 <button
                   onClick={function(){
-                    var shareMsg = "Maine LabCraft Periodic Table Quiz me " + score + "/5 score kiya! 🧪\n" +
-                      "Can you beat my score on LabCraft Periodic Table Mnemonic Challenge?\n" +
-                      "Challenge accept karo & free me try karo:\nhttps://github.com/ssilu07/chemistryLab";
+                    var shareMsg = "I scored " + score + "/5 on the LabCraft Periodic Table Quiz! 🧪\n" +
+                      "Can you beat my score on the LabCraft Periodic Table Mnemonic Challenge?\n" +
+                      "Accept the challenge & try it free:\nhttps://play.google.com/store/apps/details?id=com.royals.labcraft";
                     shareToSocial(shareMsg, "LabCraft Quiz Score");
                     triggerToast("WhatsApp share message copied! 🚀");
                   }}
@@ -6229,7 +6260,7 @@ function MoleChemistryLab(props) {
           return (
             <button
               key={s.formula}
-              onClick={function() { setSubIndex(idx); setCustomMass(null); setCustomFormula(""); playBeep("tick"); maybeShowInterstitial(false); }}
+              onClick={function() { setSubIndex(idx); setCustomMass(null); setCustomFormula(""); playBeep("tick"); }}
               style={{
                 flexShrink: 0, padding: "5px 10px", borderRadius: 8, fontSize: 11, fontWeight: 800,
                 background: on ? "rgba(0,230,118,.15)" : T.surfaceAlt,
@@ -6628,7 +6659,6 @@ function MoleProjectsGallery(props) {
       localStorage.setItem("labcraft_mole_bookmarks", JSON.stringify(next));
     } catch(e) {}
     playBeep("tick");
-    maybeShowInterstitial(false);
   }
 
   return (
@@ -6744,7 +6774,7 @@ function MoleProjectsGallery(props) {
               {/* View / Hide Details Button */}
               <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
                 <button
-                  onClick={function() { setExpandedId(isExpanded ? null : item.id); playBeep("tick"); maybeShowInterstitial(false); }}
+                  onClick={function() { setExpandedId(isExpanded ? null : item.id); playBeep("tick"); }}
                   style={{
                     padding: "4px 10px", borderRadius: 6, fontSize: 10, fontWeight: 800,
                     background: isExpanded ? "rgba(0,230,118,.15)" : T.surfaceAlt,
@@ -6988,7 +7018,7 @@ function MoleHubView(props) {
           return (
             <button
               key={idx}
-              onClick={function() { setSubTab(k.tab); playBeep("tick"); maybeShowInterstitial(false); }}
+              onClick={function() { setSubTab(k.tab); playBeep("tick"); }}
               style={{
                 padding: "2px 8px", borderRadius: 12, fontSize: 9.5, fontWeight: 700,
                 background: subTab === k.tab ? "rgba(255,64,129,.18)" : T.surfaceAlt,
@@ -7010,7 +7040,7 @@ function MoleHubView(props) {
           return (
             <button
               key={t.id}
-              onClick={function() { setSubTab(t.id); playBeep("tick"); maybeShowInterstitial(false); }}
+              onClick={function() { setSubTab(t.id); playBeep("tick"); }}
               style={{
                 flex: 1, minWidth: 64, padding: "7px 2px", borderRadius: 12, fontSize: 11, fontWeight: 800,
                 cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
@@ -7058,7 +7088,7 @@ function CalcAndToolsView(props) {
           return (
             <button
               key={t[0]}
-              onClick={function(){setToolMode(t[0]);playBeep("tick");maybeShowInterstitial(false);}}
+              onClick={function(){setToolMode(t[0]);playBeep("tick");}}
               style={{
                 flex:1,minWidth:70,padding:"7px 2px",borderRadius:12,fontSize:11,fontWeight:800,
                 cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",
@@ -7317,7 +7347,7 @@ function generateChemleShareCard(dayNum, guesses, target, streak, isWon, isPract
 
   var footer = (streak > 0 ? "\n🔥 Daily Streak: " + streak + " Day" + (streak === 1 ? "" : "s") : "") +
     "\nCan you crack today's Mystery Element? 🧪" +
-    "\nPlay free in LabCraft: https://github.com/ssilu07/chemistryLab";
+    "\nPlay free in LabCraft: https://play.google.com/store/apps/details?id=com.royals.labcraft";
 
   return header + "\n\n" + rows + "\n" + footer;
 }
@@ -7599,7 +7629,7 @@ function MegaFXStudioModal(props) {
                 var shareMsg = "🐘 LabCraft Elephant Toothpaste Eruption! 🌋\n" +
                   "Formula: 2H2O2 -[KI catalyst]-> 2H2O + O2 (Steamy Foam)\n" +
                   "Concentration: " + peroxideConc + "% Peroxide | Peak Temp: " + foamTemp + "°C\n\n" +
-                  "Ekdum satisfying volcanic chemistry reaction! Free me try karo:\nhttps://github.com/ssilu07/chemistryLab";
+                  "Such a satisfying volcanic chemistry reaction! Try it free:\nhttps://play.google.com/store/apps/details?id=com.royals.labcraft";
                 shareToSocial(shareMsg, "Elephant Toothpaste Experiment");
                 triggerToast("Copied Elephant Toothpaste for WhatsApp! 🚀");
               }}
@@ -7708,7 +7738,7 @@ function MegaFXStudioModal(props) {
                 var shareMsg = "✨ LabCraft Luminol Blue Chemiluminescence! 🌌\n" +
                   "Equation: C8H7N3O2 + H2O2 -> Cold Blue Light (425 nm)!\n" +
                   "Forensics / CSI blood detection science experiment.\n\n" +
-                  "Andhere me neon blue chamak dekho! Free me try karo:\nhttps://github.com/ssilu07/chemistryLab";
+                  "Watch the neon blue glow in the dark! Try it free:\nhttps://play.google.com/store/apps/details?id=com.royals.labcraft";
                 shareToSocial(shareMsg, "Luminol Glow Experiment");
                 triggerToast("Copied Luminol Glow for WhatsApp! 🚀");
               }}
@@ -8412,7 +8442,6 @@ function MadScientistIDModal(props) {
   // 1-Click Randomize Meme Scientist
   var handleRandomize = function() {
     playBeep("tick");
-    preloadInterstitial();
     var p = SCIENTIST_PRESETS[Math.floor(Math.random() * SCIENTIST_PRESETS.length)];
     setName(p.name);
     setTitle(p.title);
@@ -9381,7 +9410,7 @@ function ChemleView(props) {
                 var shareStatsMsg = "📊 My LabCraft CHEMLE Stats! 🧪\n" +
                   "Played: " + stats.played + " | Win Rate: " + (stats.played>0?Math.round((stats.won/stats.played)*100):0) + "%\n" +
                   "🔥 Current Streak: " + stats.currentStreak + " | Max Streak: " + stats.maxStreak + "\n\n" +
-                  "Can you beat my streak? Download LabCraft: https://github.com/ssilu07/chemistryLab";
+                  "Can you beat my streak? Download LabCraft: https://play.google.com/store/apps/details?id=com.royals.labcraft";
                 shareToSocial(shareStatsMsg, "LabCraft CHEMLE Stats");
                 triggerToast("Stats copied for WhatsApp! 🚀");
               }}
@@ -13791,7 +13820,7 @@ function LabCraft(props) {
         var stars = (constraintMet && !missionHazardFlag) ? 3 : (constraintMet || !missionHazardFlag) ? 2 : 1;
         completeMission(activeMission.id, stars);
       }
-      maybeShowInterstitial(false);
+      if (!timedActive) maybeShowInterstitial(false);
     }, 2200);
   }
 

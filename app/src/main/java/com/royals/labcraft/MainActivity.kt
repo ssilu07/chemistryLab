@@ -166,9 +166,6 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     interstitialShowPending.set(false)
                 }
-                if (interstitialAd == null) {
-                    loadInterstitialAd()
-                }
             }
             return readyNow
         }
