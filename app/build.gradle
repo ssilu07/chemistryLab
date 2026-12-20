@@ -3,6 +3,42 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def signingProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { signingProps.load(it) }
+}
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { signingProps.load(it) }
+}
+
+def readSigningProp = { String key ->
+    def envVal = System.getenv(key)
+    if (envVal != null && !envVal.trim().isEmpty()) {
+        return envVal.trim()
+    }
+    def propVal = project.findProperty(key)?.toString()
+    if (propVal != null && !propVal.trim().isEmpty()) {
+        return propVal.trim()
+    }
+    def fileVal = signingProps.getProperty(key)
+    if (fileVal != null && !fileVal.trim().isEmpty()) {
+        return fileVal.trim()
+    }
+    return null
+}
+
+def releaseKeystorePath = readSigningProp("KEYSTORE_FILE")
+def releaseKeystorePassword = readSigningProp("KEYSTORE_PASSWORD")
+def releaseKeyAlias = readSigningProp("KEY_ALIAS")
+def releaseKeyPassword = readSigningProp("KEY_PASSWORD")
+def hasReleaseSigning = releaseKeystorePath != null &&
+        file(releaseKeystorePath).exists() &&
+        releaseKeystorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
 android {
     namespace 'com.royals.labcraft'
     compileSdk 36
@@ -11,8 +47,8 @@ android {
         applicationId "com.royals.labcraft"
         minSdk 24
         targetSdk 36
-        versionCode 21
-        versionName "2.9.1"
+        versionCode 22
+        versionName "2.9.2"
         buildConfigField "String", "PRO_MONTHLY_PRODUCT_ID", '"labcraft_pro_monthly"'
         buildConfigField "String", "PRO_LIFETIME_PRODUCT_ID", '"labcraft_pro_lifetime"'
     }
@@ -23,16 +59,11 @@ android {
 
     signingConfigs {
         release {
-            def ksPath = System.getenv("KEYSTORE_FILE") ?: (project.hasProperty("KEYSTORE_FILE") ? project.property("KEYSTORE_FILE") : "D:/java/Key/labcraft.jks")
-            def ksPass = System.getenv("KEYSTORE_PASSWORD") ?: (project.hasProperty("KEYSTORE_PASSWORD") ? project.property("KEYSTORE_PASSWORD") : "8750257510")
-            def kAlias = System.getenv("KEY_ALIAS") ?: (project.hasProperty("KEY_ALIAS") ? project.property("KEY_ALIAS") : "key0")
-            def kPass = System.getenv("KEY_PASSWORD") ?: (project.hasProperty("KEY_PASSWORD") ? project.property("KEY_PASSWORD") : "8750257510")
-
-            if (file(ksPath).exists()) {
-                storeFile file(ksPath)
-                storePassword ksPass
-                keyAlias kAlias
-                keyPassword kPass
+            if (hasReleaseSigning) {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -45,10 +76,10 @@ android {
             buildConfigField "String", "INTERSTITIAL_AD_UNIT_ID", '"ca-app-pub-3940256099942544/1033173712"'
         }
         release {
-            if (signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()) {
+            if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             } else {
-                signingConfig signingConfigs.debug
+                logger.warn("Release signing credentials not configured (set KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD via env vars, keystore.properties, or local.properties). Release build will be unsigned.")
             }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

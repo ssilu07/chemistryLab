@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
         /** Call from JS: window.Android.shareImage(base64Data, caption, title) */
         @JavascriptInterface
         fun shareImage(base64Data: String, caption: String? = null, title: String? = null) {
-            runOnUiThread {
+            Thread {
                 try {
                     val cleanBase64 = if (base64Data.contains(",")) {
                         base64Data.substringAfter(",")
@@ -261,17 +261,26 @@ class MainActivity : AppCompatActivity() {
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
 
-                    val chooser = Intent.createChooser(intent, title ?: "Share Mad Scientist ID")
-                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(chooser)
+                    runOnUiThread {
+                        try {
+                            val chooser = Intent.createChooser(intent, title ?: "Share Mad Scientist ID")
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(chooser)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                            if (!caption.isNullOrEmpty()) {
+                                shareText(caption, title)
+                            }
+                        }
+                    }
                 } catch (e: Exception) {
                     e.printStackTrace()
                     // Fallback to text share if image creation fails
                     if (!caption.isNullOrEmpty()) {
-                        shareText(caption, title)
+                        runOnUiThread { shareText(caption, title) }
                     }
                 }
-            }
+            }.start()
         }
     }
 
@@ -629,6 +638,9 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         isActivityResumed = false
         cancelPendingInterstitialRetry()
+        if (::webView.isInitialized) {
+            webView.onPause()
+        }
         bannerAdView.pause()
         super.onPause()
     }
@@ -636,6 +648,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        if (::webView.isInitialized) {
+            webView.onResume()
+        }
         val isPro = ::billingManager.isInitialized && billingManager.isPro
         if (isPro) {
             bannerContainer.visibility = View.GONE

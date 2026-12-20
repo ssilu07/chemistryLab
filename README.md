@@ -4,7 +4,7 @@ Interactive chemistry lab simulator for Android featuring a full periodic table,
 
 - **App Name:** Lab Craft
 - **Package ID:** `com.royals.labcraft`
-- **Version:** `v2.9.1` (`versionCode 21`)
+- **Version:** `v2.9.2` (`versionCode 22`)
 - **Play Store:** https://play.google.com/store/apps/details?id=com.royals.labcraft
 
 ## Requirements & SDK Configuration
@@ -26,6 +26,10 @@ ChemistryLab/
 ├── gradle.properties                 # Gradle settings
 ├── gradle/wrapper/                   # Gradle wrapper
 ├── README.md                         # This file
+├── package.json                      # Web JSX precompilation script (esbuild)
+├── web/
+│   └── src/
+│       └── app.jsx                   # Lab Craft React/JSX source (compiled to app.bundle.js)
 └── app/
     ├── build.gradle                  # App build config, AdMob & Billing deps
     ├── proguard-rules.pro            # ProGuard/R8 rules
@@ -35,11 +39,11 @@ ChemistryLab/
         │   ├── MainActivity.kt       # Main activity hosting WebView, Ads & Billing bridge
         │   └── BillingManager.kt     # Google Play Billing (Pro monthly & lifetime)
         ├── assets/
-        │   ├── index.html            # Complete Lab Craft web app
+        │   ├── index.html            # WebView shell loading vendor libs + app.bundle.js
+        │   ├── app.bundle.js         # Precompiled & minified Lab Craft JS bundle
         │   └── vendor/               # Locally bundled offline libraries
         │       ├── react.production.min.js
         │       ├── react-dom.production.min.js
-        │       ├── babel.min.js
         │       └── three.min.js
         └── res/
             ├── drawable/             # Vector drawables
@@ -54,8 +58,18 @@ The app hosts a self-contained **WebView** application loaded from `app/src/main
 All frontend runtime dependencies are **bundled locally** under `app/src/main/assets/vendor/` so the app works completely offline with no CDN required:
 - `react.production.min.js`
 - `react-dom.production.min.js`
-- `babel.min.js`
 - `three.min.js`
+
+JSX in `web/src/app.jsx` is precompiled at build time into `app/src/main/assets/app.bundle.js` using `esbuild` (no runtime Babel compiler is shipped in the APK).
+
+### Rebuilding Web Assets
+
+After editing `web/src/app.jsx`:
+```powershell
+npm install
+npm run build:web
+```
+This outputs the minified bundle to `app/src/main/assets/app.bundle.js`. GitHub Actions runs this automatically before building the Android release artifacts.
 
 ### Monetization & Native Integrations
 
@@ -80,8 +94,8 @@ All frontend runtime dependencies are **bundled locally** under `app/src/main/as
 #### Method 1: GitHub Actions
 1. **Automatic via Git Tag:**
    ```bash
-   git tag v2.9.1
-   git push origin v2.9.1
+   git tag v2.9.2
+   git push origin v2.9.2
    ```
    GitHub Actions builds signed `.apk` and `.aab` artifacts and attaches them to a GitHub Release.
 2. **Manual Trigger:**
@@ -89,9 +103,18 @@ All frontend runtime dependencies are **bundled locally** under `app/src/main/as
 
 To configure signing secrets in GitHub Actions:
 ```powershell
-.\scripts\export-keystore-secret.ps1
+.\scripts\export-keystore-secret.ps1 -KeystorePath "<path-to-your-keystore.jks>"
 ```
 Add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` under repository **Settings > Secrets and variables > Actions**.
+
+For local release signing, set those four values either as environment variables or in a gitignored `keystore.properties` (or `local.properties`) file in the project root:
+```properties
+KEYSTORE_FILE=<path-to-your-keystore.jks>
+KEYSTORE_PASSWORD=<your-keystore-password>
+KEY_ALIAS=<your-key-alias>
+KEY_PASSWORD=<your-key-password>
+```
+Debug builds work without release signing credentials. If release credentials are not provided, the release build will log a warning and remain unsigned.
 
 #### Method 2: Local Release Script
 - Double-click [release.bat](file:///d:/htmlgames/ChemistryLab/release.bat), or run in PowerShell:

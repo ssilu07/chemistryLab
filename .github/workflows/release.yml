@@ -55,6 +55,17 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Set up Node.js & Build Web Bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Compile Web Assets (JSX -> app.bundle.js)
+        run: |
+          npm ci
+          npm run build:web
+
       - name: Make gradlew Executable
         run: chmod +x gradlew
 
@@ -87,20 +98,26 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::KEYSTORE_BASE64 is set, but one or more of KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD secrets are missing."
+              exit 1
+            fi
             echo "Decoding Keystore from GitHub Secret..."
             echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/keystore.jks"
             echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/keystore.jks" >> $GITHUB_ENV
-            echo "KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD:-8750257510}" >> $GITHUB_ENV
-            echo "KEY_ALIAS=${KEY_ALIAS:-key0}" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=${KEY_PASSWORD:-8750257510}" >> $GITHUB_ENV
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> $GITHUB_ENV
+            echo "KEY_ALIAS=$KEY_ALIAS" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
             echo "Keystore successfully configured for signing."
           else
-            echo "KEYSTORE_BASE64 secret not found. Generating temporary signing key for CI..."
-            keytool -genkey -v -keystore "$GITHUB_WORKSPACE/keystore.jks" -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass 8750257510 -keypass 8750257510 -dname "CN=ChemistryLab, OU=Dev, O=ChemLab, L=City, S=State, C=US"
+            echo "KEYSTORE_BASE64 secret not found. Generating ephemeral signing key for CI..."
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$EPHEMERAL_PASS"
+            keytool -genkey -v -keystore "$GITHUB_WORKSPACE/keystore.jks" -alias ci-temp -keyalg RSA -keysize 2048 -validity 10000 -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" -dname "CN=ChemistryLab, OU=Dev, O=ChemLab, L=City, S=State, C=US"
             echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/keystore.jks" >> $GITHUB_ENV
-            echo "KEYSTORE_PASSWORD=8750257510" >> $GITHUB_ENV
-            echo "KEY_ALIAS=key0" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=8750257510" >> $GITHUB_ENV
+            echo "KEYSTORE_PASSWORD=$EPHEMERAL_PASS" >> $GITHUB_ENV
+            echo "KEY_ALIAS=ci-temp" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$EPHEMERAL_PASS" >> $GITHUB_ENV
           fi
 
       - name: Build Release APK and AAB

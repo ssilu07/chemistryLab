@@ -1,0 +1,12 @@
+{
+  "name": "labcraft-web",
+  "private": true,
+  "version": "2.9.2",
+  "description": "Build-time JSX precompilation for Lab Craft Android WebView assets",
+  "scripts": {
+    "build:web": "esbuild web/src/app.jsx --loader:.jsx=jsx --jsx=transform --target=es2020 --charset=utf8 --minify --outfile=app/src/main/assets/app.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -4,7 +4,13 @@
     for easy 1-click addition to GitHub Secrets.
 #>
 
-$KeystorePath = "D:\java\Key\labcraft.jks"
+param (
+    [string]$KeystorePath = $env:KEYSTORE_FILE
+)
+
+if ([string]::IsNullOrWhiteSpace($KeystorePath)) {
+    $KeystorePath = Read-Host "Enter path to your release .jks keystore file"
+}
 
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host "  Keystore GitHub Secret Exporter                 " -ForegroundColor Cyan
@@ -43,13 +49,13 @@ Write-Host "   Secret 1: KEYSTORE_BASE64" -ForegroundColor Cyan
 Write-Host "   Value   : (Already copied to your clipboard! Just press Ctrl+V)"
 Write-Host ""
 Write-Host "   Secret 2: KEYSTORE_PASSWORD" -ForegroundColor Cyan
-Write-Host "   Value   : 8750257510"
+Write-Host "   Value   : <your-keystore-password>"
 Write-Host ""
 Write-Host "   Secret 3: KEY_ALIAS" -ForegroundColor Cyan
-Write-Host "   Value   : key0"
+Write-Host "   Value   : <your-key-alias>"
 Write-Host ""
 Write-Host "   Secret 4: KEY_PASSWORD" -ForegroundColor Cyan
-Write-Host "   Value   : 8750257510"
+Write-Host "   Value   : <your-key-password>"
 Write-Host ""
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host "Once added, GitHub Actions will automatically sign your production releases!" -ForegroundColor Green
