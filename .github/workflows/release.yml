@@ -64,6 +64,7 @@ jobs:
       - name: Compile Web Assets (JSX -> app.bundle.js)
         run: |
           npm ci
+          npm test
           npm run build:web
 
       - name: Make gradlew Executable
@@ -213,7 +214,8 @@ jobs:
           serviceAccountJson: ${{ github.workspace }}/service-account.json
           packageName: com.royals.labcraft
           releaseFiles: release_assets/ChemistryLab-*.aab
-          track: ${{ inputs.play_track || vars.PLAY_TRACK || 'production' }}
+          # Tag pushes go to internal testing unless the PLAY_TRACK variable says otherwise
+          track: ${{ inputs.play_track || vars.PLAY_TRACK || 'internal' }}
           mappingFile: app/build/outputs/mapping/release/mapping.txt
           status: completed
 

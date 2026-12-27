@@ -126,6 +126,30 @@
     50% { transform: scaleX(1.04) translateY(-3px) rotate(1deg); }
     100% { transform: scaleX(1) translateY(0px) rotate(0deg); }
   }
+  @keyframes stirBarSide {
+    0%, 100% { transform: scaleX(1); }
+    50% { transform: scaleX(0.24); }
+  }
+  @keyframes tubeDrain {
+    0%, 12% { transform: scaleX(1); }
+    100% { transform: scaleX(0.14); }
+  }
+  @keyframes surfaceRock {
+    0%, 100% { transform: rotate(-0.5deg); }
+    50% { transform: rotate(0.5deg); }
+  }
+  .lc-surface-rock { animation: surfaceRock 0.9s ease-in-out infinite; }
+  @keyframes cloudDrift {
+    0%, 100% { transform: translate(-5px, 0); }
+    50% { transform: translate(6px, -9px); }
+  }
+  .lc-cloud { animation: cloudDrift 5s ease-in-out infinite; }
+  @keyframes flameFlicker {
+    0%, 100% { transform: scale(1, 1); }
+    35% { transform: scale(0.96, 1.05); }
+    70% { transform: scale(1.03, 0.96); }
+  }
+  .lc-flame { animation: flameFlicker 0.28s linear infinite; }
   @keyframes stirSpin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
@@ -243,6 +267,17 @@
   .lc-streak-glow {
     animation: streakGlow 2.4s ease-in-out infinite;
   }
+  /* ── Light mode: neon accents are unreadable on white, so darken text only.
+     React writes inline colours as "color: rgb(...)"; anything inside [data-dark] stays neon. ── */
+  html[data-theme="light"] :is([style^="color: rgb(0, 230, 118)"], [style*=" color: rgb(0, 230, 118)"], [style^="color: rgb(118, 255, 3)"], [style*=" color: rgb(118, 255, 3)"], [style^="color: rgb(105, 240, 174)"], [style*=" color: rgb(105, 240, 174)"], [style^="color: rgb(102, 187, 106)"], [style*=" color: rgb(102, 187, 106)"], [style^="color: rgb(52, 211, 153)"], [style*=" color: rgb(52, 211, 153)"], [style^="color: rgb(74, 222, 128)"], [style*=" color: rgb(74, 222, 128)"], [style^="color: rgb(34, 197, 94)"], [style*=" color: rgb(34, 197, 94)"]):not([data-dark], [data-dark] *) { color: #047857 !important; }
+  html[data-theme="light"] :is([style^="color: rgb(0, 229, 255)"], [style*=" color: rgb(0, 229, 255)"], [style^="color: rgb(128, 222, 234)"], [style*=" color: rgb(128, 222, 234)"], [style^="color: rgb(103, 232, 249)"], [style*=" color: rgb(103, 232, 249)"], [style^="color: rgb(38, 198, 218)"], [style*=" color: rgb(38, 198, 218)"], [style^="color: rgb(34, 211, 238)"], [style*=" color: rgb(34, 211, 238)"], [style^="color: rgb(38, 166, 154)"], [style*=" color: rgb(38, 166, 154)"], [style^="color: rgb(77, 208, 225)"], [style*=" color: rgb(77, 208, 225)"]):not([data-dark], [data-dark] *) { color: #0e7490 !important; }
+  html[data-theme="light"] :is([style^="color: rgb(64, 196, 255)"], [style*=" color: rgb(64, 196, 255)"], [style^="color: rgb(56, 189, 248)"], [style*=" color: rgb(56, 189, 248)"], [style^="color: rgb(125, 211, 252)"], [style*=" color: rgb(125, 211, 252)"], [style^="color: rgb(66, 165, 245)"], [style*=" color: rgb(66, 165, 245)"], [style^="color: rgb(144, 202, 249)"], [style*=" color: rgb(144, 202, 249)"], [style^="color: rgb(96, 165, 250)"], [style*=" color: rgb(96, 165, 250)"], [style^="color: rgb(0, 176, 255)"], [style*=" color: rgb(0, 176, 255)"]):not([data-dark], [data-dark] *) { color: #0369a1 !important; }
+  html[data-theme="light"] :is([style^="color: rgb(255, 215, 0)"], [style*=" color: rgb(255, 215, 0)"], [style^="color: rgb(255, 214, 0)"], [style*=" color: rgb(255, 214, 0)"], [style^="color: rgb(251, 191, 36)"], [style*=" color: rgb(251, 191, 36)"], [style^="color: rgb(250, 204, 21)"], [style*=" color: rgb(250, 204, 21)"], [style^="color: rgb(234, 179, 8)"], [style*=" color: rgb(234, 179, 8)"], [style^="color: rgb(245, 158, 11)"], [style*=" color: rgb(245, 158, 11)"], [style^="color: rgb(255, 171, 0)"], [style*=" color: rgb(255, 171, 0)"], [style^="color: rgb(255, 245, 157)"], [style*=" color: rgb(255, 245, 157)"], [style^="color: rgb(254, 240, 138)"], [style*=" color: rgb(254, 240, 138)"], [style^="color: rgb(255, 193, 7)"], [style*=" color: rgb(255, 193, 7)"], [style^="color: rgb(253, 224, 71)"], [style*=" color: rgb(253, 224, 71)"], [style^="color: rgb(255, 234, 0)"], [style*=" color: rgb(255, 234, 0)"]):not([data-dark], [data-dark] *) { color: #92400e !important; }
+  html[data-theme="light"] :is([style^="color: rgb(255, 145, 0)"], [style*=" color: rgb(255, 145, 0)"], [style^="color: rgb(255, 109, 0)"], [style*=" color: rgb(255, 109, 0)"], [style^="color: rgb(251, 146, 60)"], [style*=" color: rgb(251, 146, 60)"], [style^="color: rgb(255, 167, 38)"], [style*=" color: rgb(255, 167, 38)"], [style^="color: rgb(255, 112, 67)"], [style*=" color: rgb(255, 112, 67)"], [style^="color: rgb(253, 186, 116)"], [style*=" color: rgb(253, 186, 116)"], [style^="color: rgb(249, 115, 22)"], [style*=" color: rgb(249, 115, 22)"], [style^="color: rgb(255, 152, 0)"], [style*=" color: rgb(255, 152, 0)"]):not([data-dark], [data-dark] *) { color: #b45309 !important; }
+  html[data-theme="light"] :is([style^="color: rgb(255, 64, 129)"], [style*=" color: rgb(255, 64, 129)"], [style^="color: rgb(244, 114, 182)"], [style*=" color: rgb(244, 114, 182)"], [style^="color: rgb(236, 64, 122)"], [style*=" color: rgb(236, 64, 122)"], [style^="color: rgb(251, 113, 133)"], [style*=" color: rgb(251, 113, 133)"], [style^="color: rgb(240, 98, 146)"], [style*=" color: rgb(240, 98, 146)"]):not([data-dark], [data-dark] *) { color: #be185d !important; }
+  html[data-theme="light"] :is([style^="color: rgb(248, 113, 113)"], [style*=" color: rgb(248, 113, 113)"], [style^="color: rgb(239, 83, 80)"], [style*=" color: rgb(239, 83, 80)"], [style^="color: rgb(255, 82, 82)"], [style*=" color: rgb(255, 82, 82)"], [style^="color: rgb(255, 110, 64)"], [style*=" color: rgb(255, 110, 64)"], [style^="color: rgb(255, 61, 0)"], [style*=" color: rgb(255, 61, 0)"], [style^="color: rgb(252, 165, 165)"], [style*=" color: rgb(252, 165, 165)"], [style^="color: rgb(239, 68, 68)"], [style*=" color: rgb(239, 68, 68)"]):not([data-dark], [data-dark] *) { color: #b91c1c !important; }
+  html[data-theme="light"] :is([style^="color: rgb(192, 132, 252)"], [style*=" color: rgb(192, 132, 252)"], [style^="color: rgb(186, 104, 200)"], [style*=" color: rgb(186, 104, 200)"], [style^="color: rgb(168, 85, 247)"], [style*=" color: rgb(168, 85, 247)"], [style^="color: rgb(179, 136, 255)"], [style*=" color: rgb(179, 136, 255)"], [style^="color: rgb(171, 71, 188)"], [style*=" color: rgb(171, 71, 188)"], [style^="color: rgb(206, 147, 216)"], [style*=" color: rgb(206, 147, 216)"], [style^="color: rgb(216, 180, 254)"], [style*=" color: rgb(216, 180, 254)"], [style^="color: rgb(234, 128, 252)"], [style*=" color: rgb(234, 128, 252)"]):not([data-dark], [data-dark] *) { color: #7e22ce !important; }
+  html[data-theme="light"] :is([style^="color: rgb(248, 250, 252)"], [style*=" color: rgb(248, 250, 252)"], [style^="color: rgb(226, 232, 240)"], [style*=" color: rgb(226, 232, 240)"], [style^="color: rgb(241, 245, 249)"], [style*=" color: rgb(241, 245, 249)"], [style^="color: rgb(186, 230, 253)"], [style*=" color: rgb(186, 230, 253)"], [style^="color: rgb(224, 242, 254)"], [style*=" color: rgb(224, 242, 254)"], [style^="color: rgb(214, 211, 209)"], [style*=" color: rgb(214, 211, 209)"], [style^="color: rgb(203, 213, 225)"], [style*=" color: rgb(203, 213, 225)"], [style^="color: rgb(148, 163, 184)"], [style*=" color: rgb(148, 163, 184)"]):not([data-dark], [data-dark] *) { color: #475569 !important; }
 </style>
 </head>
 <body>
@@ -250,7 +285,7 @@
   <div class="splash-wrap">
     <div class="splash-flask">⚗️</div>
     <div class="splash-title">LAB CRAFT</div>
-    <div class="splash-sub">v2.9.1 • Offline Ready</div>
+    <div class="splash-sub">Offline Ready</div>
     <div class="splash-spinner"></div>
     <div class="splash-msg">Loading engine...</div>
   </div>

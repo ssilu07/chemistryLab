@@ -3,8 +3,11 @@ const { useState, useRef, useCallback, useEffect, useMemo } = React;
 
 /* ═══ ANDROID BACK NAVIGATION STACK ═══ */
 window._backHandlers = window._backHandlers || [];
-window.pushBackHandler = function(fn) {
-  window._backHandlers.push(fn);
+// Last registered runs first. isRoot puts the app-level handler at the bottom, because React runs
+// child effects before parent effects and it would otherwise win over open screens and modals.
+window.pushBackHandler = function(fn, isRoot) {
+  if (isRoot) window._backHandlers.unshift(fn);
+  else window._backHandlers.push(fn);
   return function unregister() {
     var i = window._backHandlers.indexOf(fn);
     if (i >= 0) window._backHandlers.splice(i, 1);
@@ -59,6 +62,12 @@ function isProUnlocked() {
   } catch(e) {}
   return false;
 }
+/* True where the user must be able to change their ad consent (EEA, UK and similar) */
+function isAdPrivacyOptionsRequired() {
+  try {
+    return !!(window.Android && window.Android.isPrivacyOptionsRequired && window.Android.isPrivacyOptionsRequired());
+  } catch(e) { return false; }
+}
 function preloadInterstitial() {
   if (isProUnlocked()) return;
   if (window.Android && typeof window.Android.preloadInterstitialAd === "function") {
@@ -80,8 +89,9 @@ function maybeShowInterstitial(force) {
   if (isProUnlocked()) return;
   _reactionsSinceAd++;
   var now = Date.now();
-  // Preload on the 2nd qualifying milestone instead of 1st to avoid wasted loads on short sessions
-  if (!force && _reactionsSinceAd === 2) {
+  // Preload from the 2nd qualifying milestone on, so a failed or expired load is retried.
+  // The native side ignores repeat calls while loading and during its no-fill cooldown.
+  if (_reactionsSinceAd >= 2 && !isInterstitialAdReady()) {
     preloadInterstitial();
   }
   var minSessionElapsed = (now - _sessionStartTime) > 25000;
@@ -214,15 +224,33 @@ function shareImageToSocial(dataUrl, text, title, onSuccess) {
   }
 }
 
+// Android WebView ignores <a download>, so save through the native bridge there.
+// Returns "gallery", "shared", "downloaded" or "" when nothing worked.
+function saveImageToDevice(dataUrl, fileName) {
+  try {
+    if (window.Android) {
+      if (typeof window.Android.saveImage === "function" && window.Android.saveImage(dataUrl, fileName)) return "gallery";
+      if (typeof window.Android.shareImage === "function") {
+        window.Android.shareImage(dataUrl, "", fileName);
+        return "shared";
+      }
+    }
+    var a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return "downloaded";
+  } catch (e) {
+    return "";
+  }
+}
+
 function downloadDataUrlAndNotify(dataUrl, text, onSuccess) {
   try {
     if (dataUrl) {
-      var a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = "Mad_Scientist_ID_" + Date.now() + ".png";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      saveImageToDevice(dataUrl, "Mad_Scientist_ID_" + Date.now() + ".png");
     }
     if (text) {
       copyTextFallback(text);
@@ -371,12 +399,12 @@ const PE = [
   [78,"Pt","Platinum",195.08,"Transition Metal",6,10,"[Xe]4f14 5d9 6s1",1768,3825,21.45,1735,"Crucial automotive catalyst"],
   [79,"Au","Gold",196.97,"Transition Metal",6,11,"[Xe]4f14 5d10 6s1",1064,2856,19.3,-1,"Formed in colliding neutron stars"],
   [80,"Hg","Mercury",200.59,"Transition Metal",6,12,"[Xe]4f14 5d10 6s2",-39,357,13.53,-1,"Only liquid metal at room temp"],
-  [81,"Tl","Thallium",204.38,"Post-Transition",6,13,"[Xe]6p1",304,1473,11.85,1861,"Agatha Christie's poisoner poison"],
-  [82,"Pb","Lead",207.2,"Post-Transition",6,14,"[Xe]6p2",327,1749,11.34,-1,"From Latin plumbum (plumbing)"],
-  [83,"Bi","Bismuth",208.98,"Post-Transition",6,15,"[Xe]6p3",271,1564,9.78,1753,"Forms iridescent rainbow crystals"],
-  [84,"Po","Polonium",209,"Metalloid",6,16,"[Xe]6p4",254,962,9.2,1898,"Named after Marie Curie's Poland"],
-  [85,"At","Astatine",210,"Halogen",6,17,"[Xe]6p5",302,337,7.0,1940,"Less than 30 grams in entire Earth crust"],
-  [86,"Rn","Radon",222,"Noble Gas",6,18,"[Xe]6p6",-71,-62,9.73,1900,"Radioactive subterranean gas"],
+  [81,"Tl","Thallium",204.38,"Post-Transition",6,13,"[Xe]4f14 5d10 6s2 6p1",304,1473,11.85,1861,"Agatha Christie's poisoner poison"],
+  [82,"Pb","Lead",207.2,"Post-Transition",6,14,"[Xe]4f14 5d10 6s2 6p2",327,1749,11.34,-1,"From Latin plumbum (plumbing)"],
+  [83,"Bi","Bismuth",208.98,"Post-Transition",6,15,"[Xe]4f14 5d10 6s2 6p3",271,1564,9.78,1753,"Forms iridescent rainbow crystals"],
+  [84,"Po","Polonium",209,"Metalloid",6,16,"[Xe]4f14 5d10 6s2 6p4",254,962,9.2,1898,"Named after Marie Curie's Poland"],
+  [85,"At","Astatine",210,"Halogen",6,17,"[Xe]4f14 5d10 6s2 6p5",302,337,7.0,1940,"Less than 30 grams in entire Earth crust"],
+  [86,"Rn","Radon",222,"Noble Gas",6,18,"[Xe]4f14 5d10 6s2 6p6",-71,-62,9.73,1900,"Radioactive subterranean gas"],
   [87,"Fr","Francium",223,"Alkali Metal",7,1,"[Rn]7s1",27,677,1.87,1939,"Half-life is only 22 minutes"],
   [88,"Ra","Radium",226,"Alkaline Earth",7,2,"[Rn]7s2",700,1737,5.5,1898,"Discovered by Marie & Pierre Curie"],
   [89,"Ac","Actinium",227,"Actinide",9,3,"[Rn]6d1 7s2",1050,3200,10.07,1899,"Glows with eerie blue light"],
@@ -535,7 +563,7 @@ const RXN = [
     { r:["h2o2","mno2"],name:"Elephant Toothpaste (MnO2) 🐘",eq:"2H2O2 -[MnO2]-> 2H2O + O2 + steamy foam",type:"mega_fx",anim:"elephant_foam",color:"#00e5ff",explain:"Manganese dioxide violently accelerates peroxide decomposition into a towering volcanic foam eruption!",fact:"Rocket turbopumps use concentrated peroxide decomposition for instantaneous startup power!",score:100,pH:7,temp:"exo",speed:"instant",safety:"Steam & high heat." },
   { r:["h2o2","ki"],name:"Elephant Toothpaste (Iodide Catalyst) 🐘",eq:"2H2O2 -[KI catalyst]-> 2H2O + O2 + steamy foam",type:"mega_fx",anim:"elephant_foam",color:"#ffd54f",score:100,pH:7,temp:"exo",speed:"instant",explain:"Potassium iodide acts as a rapid homogeneous catalyst, releasing volcanic geysers of hot oxygen-rich foam!",fact:"The reaction produces hot water vapor and oxygen, colored yellow by temporary iodine intermediates.",safety:"Exothermic steam and foam." },
   { r:["h2o2","dish_soap"],name:"Peroxide Soapy Mixture",eq:"H2O2 + Surfactant -> Oxygen Foam Precursor",type:"mixing",anim:"fizz",color:"#ff80ab",score:75,pH:7,temp:"neutral",speed:"slow",explain:"Surfactant traps rapidly evolving oxygen gas bubbles into dense micro-foams.",fact:"Without soap, peroxide decomposition only produces an invisible jet of hot steam!",safety:"Safe mixture." },
-  { r:["luminol","h2o2"],name:"Luminol Blue Chemiluminescence ✨",eq:"C8H7N3O2 + H2O2 -> C8H5NO4(2-) + N2 + Light (425nm)",type:"mega_fx",anim:"luminol_glow",color:"#00e5ff",score:100,pH:11,temp:"neutral",speed:"instant",explain:"Oxidation of luminol excites electrons, emitting an eerie cold neon-blue glow (425nm) without producing heat!",fact:"Forensic detectives and CSI investigators spray luminol in dark rooms to detect invisible traces of blood iron!",safety:"Mild irritant." },
+  { r:["luminol","h2o2"],name:"Luminol Blue Chemiluminescence ✨",eq:"C8H7N3O2 + 2H2O2 + 2OH- -> C8H5NO4(2-) + N2 + 4H2O + Light (425nm)",type:"mega_fx",anim:"luminol_glow",color:"#00e5ff",score:100,pH:11,temp:"neutral",speed:"instant",explain:"Oxidation of luminol excites electrons, emitting an eerie cold neon-blue glow (425nm) without producing heat!",fact:"Forensic detectives and CSI investigators spray luminol in dark rooms to detect invisible traces of blood iron!",safety:"Mild irritant." },
   { r:["luminol","kmno4"],name:"Luminol Permanganate Flare ✨",eq:"Luminol + KMnO4 -> Blue Chemiluminescent Flash",type:"mega_fx",anim:"luminol_glow",color:"#00e5ff",score:98,pH:10,temp:"neutral",speed:"instant",explain:"Potassium permanganate serves as an intense oxidizing agent, triggering an instantaneous brilliant neon-blue glow!",fact:"Chemiluminescence is the chemical generation of light without heat, 100% quantum efficiency!",safety:"Stains skin." },
   { r:["kmno4","h2o"],name:"Purple Dissolution",eq:"KMnO4 dissolves to purple ions",type:"dissolving",anim:"fizz",color:"#9c27b0",explain:"Intense purple color from permanganate ions.",fact:"Dilute solution was used historically to disinfect wounds and purify well water.",score:80,pH:7,temp:"neutral",speed:"medium",safety:"Stains skin and glassware." },
   { r:["mg","o2"],needsHeat:true,name:"Mg Ribbon Burning!",eq:"2Mg + O2 -[heat]-> 2MgO + intense white light",type:"combustion",anim:"explode",color:"#ffffff",explain:"Blinding white flash produces fluffy white magnesium oxide powder!",fact:"Old camera photoflashes and naval distress flares used burning magnesium.",score:94,pH:null,temp:"exo",speed:"instant",safety:"BLINDING! Never look directly at the flame." },
@@ -563,7 +591,7 @@ const ACHIEVEMENTS = [
   { id:"golden",icon:"\u{1F308}",title:"Golden Rain",desc:"Discover Lead Iodide precipitate",check:function(l){return l.indexOf("ki+pb_no3_2")!==-1||l.indexOf("pb_no3_2+ki")!==-1} },
   { id:"smoke",icon:"\u{1F4A8}",title:"Smoke Alchemist",desc:"Synthesize NH4Cl dense smoke",check:function(l){return l.indexOf("hcl+nh3")!==-1||l.indexOf("nh3+hcl")!==-1} },
   { id:"burner_master",icon:"\u{1F525}",title:"Pyromaniac",desc:"Trigger a heated reaction",check:function(l){return l.some(function(k){var r=RXN.find(function(x){return x.r.slice().sort().join("+")===k});return r&&r.needsHeat})} },
-  { id:"indicator_all",icon:"\u{1FA77}",title:"Color Expert",desc:"All 4 indicator reactions",check:function(l){return["hcl+phenol","naoh+phenol","hcl+litmus","naoh+litmus"].every(function(i){return l.indexOf(i)!==-1})} },
+  { id:"indicator_all",icon:"\u{1FA77}",title:"Color Expert",desc:"All 4 indicator reactions",check:function(l){return["hcl+phenol","naoh+phenol","hcl+litmus","litmus+naoh"].every(function(i){return l.indexOf(i)!==-1})} },
   { id:"displace_all",icon:"\u2694\uFE0F",title:"Displacement Master",desc:"3 displacement reactions",check:function(l){return["cuso4+fe","cuso4+zn","agno3+fe"].every(function(i){return l.indexOf(i)!==-1})} },
   { id:"perfect",icon:"\u{1F4AF}",title:"Perfect Score",desc:"100-score volcano reaction",check:function(l){return l.indexOf("baking_soda+vinegar")!==-1||l.indexOf("vinegar+baking_soda")!==-1} },
   { id:"cold",icon:"\u{1F976}",title:"Ice Cold!",desc:"Endothermic reaction",check:function(l){return l.indexOf("ca_oh_2+nh4cl")!==-1} },
@@ -582,8 +610,8 @@ const CHALLENGES = [
   { id:"c8",text:"Golden Rain precipitate",target:"ki+pb_no3_2" },
   { id:"c9",text:"Dense white smoke",target:"hcl+nh3" },
   { id:"c10",text:"Synthesize Iron Sulfide (Heat)",target:"fe+s" },
-  { id:"c11",text:"Silver Crystal Tree",target:"cu+agno3" },
-  { id:"c12",text:"Potassium Violet Explosion",target:"k+h2o" },
+  { id:"c11",text:"Silver Crystal Tree",target:"agno3+cu" },
+  { id:"c12",text:"Potassium Violet Explosion",target:"h2o+k" },
   { id:"c13",text:"Ignite 2500°C Thermite (Heat)",target:"al+fe2o3" },
   { id:"c14",text:"Gunpowder Deflagration (Heat)",target:"c+kno3" },
   { id:"c15",text:"Turn Starch Midnight Blue",target:"i2+starch" },
@@ -621,9 +649,26 @@ function getRankForXP(xp) {
   return { current: current, next: next, progress: progress, xpToNext: next ? Math.max(0, next.minXp - val) : 0 };
 }
 
-function getTodayDateKey() {
-  var d = new Date();
+function getTodayDateKey(date) {
+  var d = date || new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function getYesterdayDateKey() {
+  var d = new Date();
+  d.setDate(d.getDate() - 1);
+  return getTodayDateKey(d);
+}
+
+/* Counts today towards the daily streak; returns the same object if today is already counted. */
+function withDailyActivity(career) {
+  var today = getTodayDateKey();
+  var dc = career.dailyChecklist || {};
+  if (dc.lastCompletedDate === today) return career;
+  var next = dc.lastCompletedDate === getYesterdayDateKey() ? (Number(dc.streak) || 0) + 1 : 1;
+  return Object.assign({}, career, {
+    dailyChecklist: Object.assign({}, dc, { streak: next, lastCompletedDate: today })
+  });
 }
 
 function loadCareerState() {
@@ -1549,7 +1594,7 @@ function MoleculeView(props) {
           return <g key={"aa"+i}>
             <circle cx={cx+a[1]+1} cy={cy+a[2]+2} r={a[3]} fill="#000" opacity="0.25"/>
             <circle cx={cx+a[1]} cy={cy+a[2]} r={a[3]} fill={"url(#atomg_"+a[0]+")"} stroke={ATOM_COLORS[a[0]]||"#888"} strokeWidth="0.6"/>
-            <text x={cx+a[1]} y={cy+a[2]+a[3]/3+1} textAnchor="middle" fontSize={a[3]>10?11:9} fontWeight="900" fill={labelColor} fontFamily="inherit">{a[0]}</text>
+            <text x={cx+a[1]} y={cy+a[2]+a[3]/3+1} textAnchor="middle" fontSize={11} fontWeight="900" fill={labelColor} fontFamily="inherit">{a[0]}</text>
           </g>;
         })}
       </svg>
@@ -1715,7 +1760,7 @@ function Thermometer(props) {
       {[28,40,52,64,76].map(function(y,i) {
         return <line key={i} x1="19" y1={y} x2="23" y2={y} stroke={T.glassStroke} strokeWidth="0.9" opacity="0.7"/>;
       })}
-      <text x="15" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill={color} fontFamily="inherit">{label}</text>
+      <text x="15" y="14" textAnchor="middle" fontSize="11" fontWeight="900" fill={color} fontFamily="inherit">{label}</text>
     </svg>
   );
 }
@@ -1768,22 +1813,22 @@ function TrendsGraph(props) {
         var y = py(v);
         return <g key={"yt"+i}>
           <line x1={pad.l} y1={y} x2={W-pad.r} y2={y} stroke={T.headerBorder} strokeWidth="0.5"/>
-          <text x={pad.l-5} y={y+3} fontSize="9" fill={T.textDim} textAnchor="end" fontFamily="inherit">{fmt(v)}</text>
+          <text x={pad.l-5} y={y+3} fontSize="11" fill={T.textDim} textAnchor="end" fontFamily="inherit">{fmt(v)}</text>
         </g>;
       })}
       {[1,18,36,54,86,118].map(function(n, i) {
         var x = px(n);
         return <g key={"xt"+i}>
           <line x1={x} y1={pad.t+ih} x2={x} y2={pad.t+ih+3} stroke={T.headerBorder} strokeWidth="0.6"/>
-          <text x={x} y={pad.t+ih+12} fontSize="9" fill={T.textDim} textAnchor="middle" fontFamily="inherit">{n}</text>
+          <text x={x} y={pad.t+ih+12} fontSize="11" fill={T.textDim} textAnchor="middle" fontFamily="inherit">{n}</text>
         </g>;
       })}
       <polyline points={points.map(function(p){return px(p.n)+","+py(p.v)}).join(" ")} fill="none" stroke={lineColor} strokeWidth="1" opacity="0.45"/>
       {points.map(function(p, i) {
         return <circle key={"d"+i} cx={px(p.n)} cy={py(p.v)} r="2.4" fill={CC[p.cat]||"#666"} stroke={T.isLight?"#fff":"#0a0e18"} strokeWidth="0.4"/>;
       })}
-      <text x={W/2} y={H-2} fontSize="9" fill={T.textDim} textAnchor="middle" fontFamily="inherit">Atomic Number →</text>
-      <text x={6} y={pad.t+ih/2} fontSize="9" fill={T.textDim} textAnchor="middle" fontFamily="inherit" transform={"rotate(-90 6 "+(pad.t+ih/2)+")"}>{prop.label}</text>
+      <text x={W/2} y={H-2} fontSize="11" fill={T.textDim} textAnchor="middle" fontFamily="inherit">Atomic Number →</text>
+      <text x={6} y={pad.t+ih/2} fontSize="11" fill={T.textDim} textAnchor="middle" fontFamily="inherit" transform={"rotate(-90 6 "+(pad.t+ih/2)+")"}>{prop.label}</text>
     </svg>
   );
 }
@@ -1803,7 +1848,7 @@ function CompareView(props) {
     var bDisp = (bv==null||bv==="?")?"--":(bv+(unit||""));
     return <div style={{ display:"grid",gridTemplateColumns:"1fr 96px 1fr",gap:5,marginBottom:5,alignItems:"center" }}>
       <div style={{ fontSize:12,fontWeight:700,color:aBig?"#00e676":(bBig?T.textDim:T.text),textAlign:"right" }}>{aDisp}</div>
-      <div style={{ fontSize:10,color:T.textDim,textAlign:"center",fontWeight:700,letterSpacing:0.5 }}>{label}</div>
+      <div style={{ fontSize:11,color:T.textDim,textAlign:"center",fontWeight:700,letterSpacing:0.5 }}>{label}</div>
       <div style={{ fontSize:12,fontWeight:700,color:bBig?"#00e676":(aBig?T.textDim:T.text) }}>{bDisp}</div>
     </div>;
   }
@@ -1815,14 +1860,14 @@ function CompareView(props) {
           <div style={{ fontSize:12,color:T.textDim }}>#{a.n}</div>
           <div style={{ fontSize:34,fontWeight:900,color:CC[a.cat],lineHeight:1 }}>{a.s}</div>
           <div style={{ fontSize:14,color:T.text,marginTop:2 }}>{a.name}</div>
-          <div style={{ fontSize:10,padding:"2px 6px",borderRadius:4,display:"inline-block",marginTop:4,background:(CC[a.cat]||"#666")+"22",color:CC[a.cat],border:"1px solid "+(CC[a.cat]||"#666")+"44" }}>{a.cat}</div>
+          <div style={{ fontSize:11,padding:"2px 6px",borderRadius:4,display:"inline-block",marginTop:4,background:(CC[a.cat]||"#666")+"22",color:CC[a.cat],border:"1px solid "+(CC[a.cat]||"#666")+"44" }}>{a.cat}</div>
         </div>
         <div style={{ fontSize:17,color:T.textDim,fontWeight:700,padding:"0 4px" }}>VS</div>
         <div style={{ flex:1,textAlign:"center",paddingLeft:6 }}>
           <div style={{ fontSize:12,color:T.textDim }}>#{b.n}</div>
           <div style={{ fontSize:34,fontWeight:900,color:CC[b.cat],lineHeight:1 }}>{b.s}</div>
           <div style={{ fontSize:14,color:T.text,marginTop:2 }}>{b.name}</div>
-          <div style={{ fontSize:10,padding:"2px 6px",borderRadius:4,display:"inline-block",marginTop:4,background:(CC[b.cat]||"#666")+"22",color:CC[b.cat],border:"1px solid "+(CC[b.cat]||"#666")+"44" }}>{b.cat}</div>
+          <div style={{ fontSize:11,padding:"2px 6px",borderRadius:4,display:"inline-block",marginTop:4,background:(CC[b.cat]||"#666")+"22",color:CC[b.cat],border:"1px solid "+(CC[b.cat]||"#666")+"44" }}>{b.cat}</div>
         </div>
       </div>
       <div style={{ background:T.surfaceAlt,borderRadius:7,padding:8 }}>
@@ -1900,7 +1945,7 @@ function BohrAtomView(props) {
           <animate attributeName="r" values="13;15.5;13" dur="2s" repeatCount="indefinite" />
         </circle>
         <circle cx={cx} cy={cy} r="11" fill="#ff6d00" stroke="#ffab00" strokeWidth="1" />
-        <text x={cx} y={cy+3.5} textAnchor="middle" fontSize="9" fontWeight="900" fill="#fff" fontFamily="inherit">{el.s}</text>
+        <text x={cx} y={cy+3.5} textAnchor="middle" fontSize="11" fontWeight="900" fill="#fff" fontFamily="inherit">{el.s}</text>
 
         {/* Orbit Tracks & Electrons */}
         {shells.map(function(eCount, sIdx) {
@@ -1932,7 +1977,7 @@ function BohrAtomView(props) {
         {shells.map(function(cnt, idx) {
           var isV = idx === shells.length - 1;
           return (
-            <span key={idx} style={{ fontSize:9,fontWeight:700,padding:"2px 5px",borderRadius:4,background:isV?"rgba(0,230,118,.15)":T.surfaceAlt,color:isV?"#00e676":T.textDim,border:"1px solid "+(isV?"rgba(0,230,118,.4)":T.borderSoft) }}>
+            <span key={idx} style={{ fontSize:11,fontWeight:700,padding:"2px 5px",borderRadius:4,background:isV?"rgba(0,230,118,.15)":T.surfaceAlt,color:isV?"#00e676":T.textDim,border:"1px solid "+(isV?"rgba(0,230,118,.4)":T.borderSoft) }}>
               {SHELL_LABELS[idx]||("S"+(idx+1))}: {cnt}
             </span>
           );
@@ -2005,11 +2050,11 @@ function ElementFlashcardsModal(props) {
         <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8 }}>
           <div>
             <div style={{ fontSize:13,fontWeight:900,color:"#ffd700",letterSpacing:1 }}>🗂️ ELEMENT FLASHCARDS</div>
-            <div style={{ fontSize:10,color:T.textDim,marginTop:1 }}>
+            <div style={{ fontSize:11,color:T.textDim,marginTop:1 }}>
               Card {idx + 1} / {deck.length} • Mastered: <strong style={{ color:"#00e676" }}>{totalMastered}/118 ({pct}%)</strong>
             </div>
           </div>
-          <button onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer" }}>✕</button>
+          <button aria-label="Close" onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer" }}>✕</button>
         </div>
 
         <div style={{ height:4,borderRadius:2,background:T.surfaceAlt,marginBottom:10,overflow:"hidden" }}>
@@ -2025,7 +2070,7 @@ function ElementFlashcardsModal(props) {
                 key={c}
                 onClick={function(){setCatFilter(c);setIdx(0);setFlipped(false);}}
                 style={{
-                  padding:"3px 8px",borderRadius:10,fontSize:9,fontWeight:800,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",
+                  padding:"3px 8px",borderRadius:10,fontSize:11,fontWeight:800,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",
                   background:on ? (col+"25") : T.surfaceAlt,
                   border:"1px solid "+(on ? col : T.borderSoft),
                   color:on ? col : T.textDim
@@ -2068,7 +2113,7 @@ function ElementFlashcardsModal(props) {
               <div style={{ fontSize:11,fontWeight:800,display:"inline-block",padding:"3px 10px",borderRadius:6,background:catCol+"22",color:catCol,marginTop:8 }}>
                 {current.cat}
               </div>
-              <div style={{ fontSize:10,color:T.textDim,marginTop:18,fontStyle:"italic" }}>
+              <div style={{ fontSize:11,color:T.textDim,marginTop:18,fontStyle:"italic" }}>
                 👆 Tap card to flip & reveal properties
               </div>
             </div>
@@ -2079,25 +2124,25 @@ function ElementFlashcardsModal(props) {
 
               <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,margin:"12px 0 10px",textAlign:"left" }}>
                 <div style={{ background:T.surfaceAlt,padding:"5px 8px",borderRadius:6 }}>
-                  <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>ATOMIC MASS</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>ATOMIC MASS</div>
                   <div style={{ fontSize:11,fontWeight:800,color:T.text }}>{current.m} u</div>
                 </div>
                 <div style={{ background:T.surfaceAlt,padding:"5px 8px",borderRadius:6 }}>
-                  <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>CONFIG</div>
-                  <div style={{ fontSize:10,fontWeight:800,color:T.text }}>{current.config}</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>CONFIG</div>
+                  <div style={{ fontSize:11,fontWeight:800,color:T.text }}>{current.config}</div>
                 </div>
                 <div style={{ background:T.surfaceAlt,padding:"5px 8px",borderRadius:6 }}>
-                  <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>DENSITY</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>DENSITY</div>
                   <div style={{ fontSize:11,fontWeight:800,color:T.text }}>{current.d} g/cm³</div>
                 </div>
                 <div style={{ background:T.surfaceAlt,padding:"5px 8px",borderRadius:6 }}>
-                  <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>MELTING PT</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>MELTING PT</div>
                   <div style={{ fontSize:11,fontWeight:800,color:T.text }}>{current.mp!=null&&current.mp!==-1?current.mp+"°C":"?"}</div>
                 </div>
               </div>
 
               <div style={{ background:"rgba(255,215,0,.06)",border:"1px solid rgba(255,215,0,.2)",borderRadius:8,padding:8,textAlign:"left" }}>
-                <div style={{ fontSize:9,color:"#ffd700",fontWeight:800 }}>DID YOU KNOW?</div>
+                <div style={{ fontSize:11,color:"#ffd700",fontWeight:800 }}>DID YOU KNOW?</div>
                 <div style={{ fontSize:11,color:T.text,marginTop:2,lineHeight:1.3 }}>{current.fact}</div>
               </div>
             </div>
@@ -2632,13 +2677,13 @@ function DesiMnemonicsModal(props) {
             <div style={{ display:"flex",alignItems:"center",gap:6 }}>
               <span style={{ fontSize:20 }}>🧠</span>
               <span style={{ fontSize:15,fontWeight:900,color:"#ff4081",letterSpacing:0.8 }}>PERIODIC TABLE MNEMONIC VAULT</span>
-              <span style={{ fontSize:9,background:"linear-gradient(135deg,#ff4081,#ff1744)",color:"#fff",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>VIRAL</span>
+              <span style={{ fontSize:11,background:"linear-gradient(135deg,#ff4081,#ff1744)",color:"#fff",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>VIRAL</span>
             </div>
             <div style={{ fontSize:11,color:T.textDim,marginTop:2 }}>
               118 Elements Memory Mnemonics • High-Yield Chemistry Shortcuts
             </div>
           </div>
-          <button onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>✕</button>
+          <button aria-label="Close" onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>✕</button>
         </div>
 
         {/* Tabs: Browse vs Quiz */}
@@ -2672,14 +2717,14 @@ function DesiMnemonicsModal(props) {
             />
 
             {/* Block Category Pills */}
-            <div style={{ display:"flex",gap:4,overflowX:"auto",paddingBottom:4,marginBottom:8 }}>
+            <div style={{ flexShrink:0,display:"flex",gap:4,overflowX:"auto",paddingBottom:4,marginBottom:8 }}>
               {BLOCKS.map(function(blk) {
                 var on = blockFilter === blk;
                 return (
                   <button
                     key={blk}
                     onClick={function(){setBlockFilter(blk);playBeep("tick");}}
-                    style={{ padding:"4px 9px",borderRadius:12,fontSize:10,fontWeight:800,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",background:on?"rgba(255,64,129,.2)":T.surfaceAlt,border:"1px solid "+(on?"#ff4081":T.borderSoft),color:on?"#ff4081":T.textDim }}
+                    style={{ padding:"4px 9px",borderRadius:12,fontSize:11,fontWeight:800,fontFamily:"inherit",cursor:"pointer",whiteSpace:"nowrap",background:on?"rgba(255,64,129,.2)":T.surfaceAlt,border:"1px solid "+(on?"#ff4081":T.borderSoft),color:on?"#ff4081":T.textDim }}
                   >
                     {blk}
                   </button>
@@ -2697,7 +2742,7 @@ function DesiMnemonicsModal(props) {
                     <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:4 }}>
                       <div>
                         <div style={{ fontSize:11,fontWeight:900,color: (T.isLight && (m.color === "#ffd600" || m.color === "#ffca28")) ? "#b45309" : m.color }}>{m.group}</div>
-                        <div style={{ fontSize:9,color:T.textDim }}>{m.range} • {m.block}</div>
+                        <div style={{ fontSize:11,color:T.textDim }}>{m.range} • {m.block}</div>
                       </div>
                       <div style={{ display:"flex",gap:4 }}>
                         <button
@@ -2710,7 +2755,7 @@ function DesiMnemonicsModal(props) {
                         <button
                           onClick={function(){shareGroupTrick(m);triggerToast("Mnemonic copied! Ready to share 🚀");}}
                           title="Share to WhatsApp"
-                          style={{ background:"rgba(0,230,118,.15)",border:"1px solid rgba(0,230,118,.4)",borderRadius:6,padding:"3px 8px",fontSize:10,fontWeight:900,color:"#00e676",cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:3 }}
+                          style={{ background:"rgba(0,230,118,.15)",border:"1px solid rgba(0,230,118,.4)",borderRadius:6,padding:"3px 8px",fontSize:11,fontWeight:900,color:"#00e676",cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:3 }}
                         >
                           <span>📤</span>
                           <span>Share</span>
@@ -2725,7 +2770,7 @@ function DesiMnemonicsModal(props) {
 
                     {/* English / Alternative Mnemonic */}
                     {m.english && (
-                      <div style={{ fontSize:10,color:T.textDim,fontStyle:"italic",marginBottom:6 }}>
+                      <div style={{ fontSize:11,color:T.textDim,fontStyle:"italic",marginBottom:6 }}>
                         English: {m.english}
                       </div>
                     )}
@@ -2743,17 +2788,17 @@ function DesiMnemonicsModal(props) {
                               }
                             }}
                             title={"Click to view #" + it.n + " " + it.name}
-                            style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:6,padding:"3px 6px",fontSize:10,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",minWidth:36 }}
+                            style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:6,padding:"3px 6px",fontSize:11,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",minWidth:36 }}
                           >
                             <span style={{ fontWeight:900,color:"#00e676",fontSize:11 }}>{it.word}</span>
-                            <span style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>{it.s} #{it.n}</span>
+                            <span style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>{it.s} #{it.n}</span>
                           </div>
                         );
                       })}
                     </div>
 
                     {/* Exam Pro-Tip */}
-                    <div style={{ fontSize:10,color:T.text,background: T.isLight ? "rgba(245,158,11,.1)" : "rgba(255,215,0,.06)",border:"1px solid "+(T.isLight ? "rgba(217,119,6,.3)" : "rgba(255,215,0,.15)"),borderRadius:6,padding:"4px 7px",lineHeight:1.4 }}>
+                    <div style={{ fontSize:11,color:T.text,background: T.isLight ? "rgba(245,158,11,.1)" : "rgba(255,215,0,.06)",border:"1px solid "+(T.isLight ? "rgba(217,119,6,.3)" : "rgba(255,215,0,.15)"),borderRadius:6,padding:"4px 7px",lineHeight:1.4 }}>
                       💡 <strong style={{ color: T.isLight ? "#92400e" : "#ffd700" }}>NEET/Exam Tip:</strong> {m.tip}
                     </div>
                   </div>
@@ -2790,7 +2835,7 @@ function DesiMnemonicsModal(props) {
                   return (
                     <div>
                       <div style={{ background:T.isLight?"#f5f5f5":"#161c28",border:"1.5px solid rgba(255,64,129,.35)",borderRadius:12,padding:12,marginBottom:12 }}>
-                        <div style={{ fontSize:10,color:"#ff4081",fontWeight:800,marginBottom:3 }}>{q.groupTitle}</div>
+                        <div style={{ fontSize:11,color:"#ff4081",fontWeight:800,marginBottom:3 }}>{q.groupTitle}</div>
                         <div style={{ fontSize:12,color:T.textDim,fontStyle:"italic",marginBottom:8 }}>"{q.hindi}"</div>
                         <div style={{ fontSize:14,fontWeight:900,color:T.text,lineHeight:1.4 }}>
                           In this mnemonic, which chemical element does <span style={{ color: T.isLight ? "#92400e" : "#ffd700", background: T.isLight ? "rgba(245,158,11,.2)" : "rgba(255,215,0,.15)", padding:"2px 8px", borderRadius:4, fontWeight:900 }}>"{q.word}"</span> represent?
@@ -2821,7 +2866,7 @@ function DesiMnemonicsModal(props) {
                               disabled={isAnswered}
                               style={{ padding:"10px 12px",borderRadius:8,fontSize:12,fontWeight:700,fontFamily:"inherit",cursor:isAnswered?"default":"pointer",textAlign:"left",background:bg,border:"1.5px solid "+brd,color:txt,display:"flex",alignItems:"center",gap:8 }}
                             >
-                              <span style={{ width:20,height:20,borderRadius:"50%",background:"rgba(255,255,255,.08)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:900 }}>
+                              <span style={{ width:20,height:20,borderRadius:"50%",background:"rgba(255,255,255,.08)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:900 }}>
                                 {String.fromCharCode(65 + oIdx)}
                               </span>
                               <span style={{ flex:1 }}>{opt}</span>
@@ -2841,7 +2886,7 @@ function DesiMnemonicsModal(props) {
                           <div style={{ fontSize:11,color:T.text,lineHeight:1.3 }}>
                             "{q.word}" stands for <strong>{q.el.s} ({q.el.name}, #{q.el.n})</strong>.
                           </div>
-                          <div style={{ fontSize:10,color:T.textDim,marginTop:4 }}>
+                          <div style={{ fontSize:11,color:T.textDim,marginTop:4 }}>
                             💡 {q.tip}
                           </div>
                         </div>
@@ -3019,9 +3064,9 @@ function PTView(props) {
                 <button onClick={function(){setShowMnemonics(true);playBeep("tick");}} style={{ flex:1.3,padding:"6px 4px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:"linear-gradient(135deg,rgba(255,64,129,.18),rgba(255,145,0,.18))",border:"1.5px solid rgba(255,64,129,.5)",color:"#ff4081",boxShadow:"0 2px 8px rgba(255,64,129,.2)",display:"flex",alignItems:"center",justifyContent:"center",gap:3 }}>
           <span>🧠</span>
           <span>Mnemonics</span>
-          <span style={{ fontSize:8,background:"#ff1744",color:"#fff",padding:"1px 4px",borderRadius:4,fontWeight:900,letterSpacing:0.5 }}>VIRAL</span>
+          <span style={{ fontSize:11,background:"#ff1744",color:"#fff",padding:"1px 4px",borderRadius:4,fontWeight:900,letterSpacing:0.5 }}>VIRAL</span>
         </button>
-        <button onClick={function(){setShowFlashcards(true);playBeep("tick");}} style={{ flex:1.2,padding:"6px 4px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:"rgba(255,215,0,.1)",border:"1px solid rgba(255,215,0,.35)",color:"#ffd700" }}>🗂️ Flashcards</button>
+        <button onClick={function(){setShowFlashcards(true);playBeep("tick");}} style={{ flex:1.2,padding:"6px 2px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:"rgba(255,215,0,.1)",border:"1px solid rgba(255,215,0,.35)",color:"#ffd700" }}>🗂️ Flashcards</button>
         {compareMode && compare.length>0 && <button onClick={function(){setCompare([])}} style={{ padding:"6px 8px",borderRadius:6,fontSize:11,fontWeight:700,fontFamily:"inherit",cursor:"pointer",background:"rgba(255,80,80,.08)",border:"1px solid rgba(255,80,80,.25)",color:"#ef5350" }}>Clear</button>}
       </div>
 
@@ -3035,7 +3080,7 @@ function PTView(props) {
 
       {colorMode !== "category" && activeProp && (
         <div style={{ marginBottom:6,padding:"5px 7px",background:T.surfaceAlt,borderRadius:6,border:"1px solid "+T.headerBorder }}>
-          <div style={{ display:"flex",justifyContent:"space-between",fontSize:10,color:T.textDim,fontWeight:700,marginBottom:3 }}>
+          <div style={{ display:"flex",justifyContent:"space-between",fontSize:11,color:T.textDim,fontWeight:700,marginBottom:3 }}>
             <span>{activeProp.min}{activeProp.unit}</span>
             <span style={{ color:T.text }}>{activeProp.label}</span>
             <span>{activeProp.max}{activeProp.unit}</span>
@@ -3051,11 +3096,11 @@ function PTView(props) {
       </div>
 
       <div style={{ overflowX:"auto",paddingBottom:6 }}>
-        <div style={{ display:"grid",gridTemplateColumns:"repeat(18,1fr)",gap:1.5,minWidth:540 }}>
+        <div style={{ display:"grid",gridTemplateColumns:"repeat(18,1fr)",gap:1.5,minWidth:684 }}>
           {cells.map(function(cell) {
             if (cell.marker) {
               var mc = CC[cell.cat];
-              return <button key={cell.key} onClick={function(){setCatF(catF===cell.cat?null:cell.cat)}} style={{ aspectRatio:"1",minWidth:0,borderRadius:3,display:"flex",alignItems:"center",justifyContent:"center",fontSize:8,fontFamily:"inherit",cursor:"pointer",background:mc+"22",border:"1px solid "+mc+"33",color:mc,padding:0 }}>{cell.marker}</button>;
+              return <button key={cell.key} onClick={function(){setCatF(catF===cell.cat?null:cell.cat)}} style={{ aspectRatio:"1",minWidth:0,borderRadius:3,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontFamily:"inherit",cursor:"pointer",background:mc+"22",border:"1px solid "+mc+"33",color:mc,padding:0 }}>{cell.marker}</button>;
             }
             if (!cell.el) return <div key={cell.key} style={{ aspectRatio:"1" }} />;
             var e = cell.el;
@@ -3068,7 +3113,7 @@ function PTView(props) {
             else if (heatMode) { bg = c; brd = c; txt = "#fff"; }
             else { bg = c+"18"; brd = c + (T.isLight ? "66" : "44"); txt = T.isLight ? (c === "#ffd600" || c === "#ffea00" ? "#b45309" : c === "#00e5ff" ? "#00838f" : c) : c; }
             return <button key={cell.key} onClick={function(){handleClick(e)}} style={{ aspectRatio:"1",minWidth:0,borderRadius:3,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"inherit",padding:0,cursor:"pointer",background:bg,border:(picked?"2px solid #00e676":"1px solid "+brd),opacity:dim?0.18:1,color:txt,boxShadow:picked?"0 0 6px rgba(0,230,118,.6)":"none" }}>
-              <span style={{ fontSize:8,opacity:0.7 }}>{e.n}</span>
+              <span style={{ fontSize:11,lineHeight:1.1,opacity:0.7 }}>{e.n}</span>
               <span style={{ fontSize:12,fontWeight:800 }}>{e.s}</span>
             </button>;
           })}
@@ -3091,13 +3136,13 @@ function PTView(props) {
             <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:5,marginBottom:10 }}>
               {[["Mass",sel.m+" u"],["MP",sel.mp!=null&&sel.mp!==-1?sel.mp+"°C":"?"],["BP",sel.bp!=null&&sel.bp!==-1?sel.bp+"°C":"?"],["Density",sel.d+" g/cm³"],["Electroneg.",sel.en!=null?sel.en:"?"],["At. Radius",sel.ar!=null?sel.ar+" pm":"?"],["Ionization E.",sel.ie!=null?sel.ie+" kJ/mol":"?"],["Disc.",sel.disc===-1?"Ancient":String(sel.disc)],["Config",sel.config]].map(function(pair,i) {
                 return <div key={i} style={{ background:T.surfaceAlt,borderRadius:5,padding:"5px 7px" }}>
-                  <div style={{ fontSize:9,color:T.textDim,fontWeight:700 }}>{pair[0]}</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>{pair[0]}</div>
                   <div style={{ fontSize:13,color:T.text,fontWeight:600 }}>{pair[1]}</div>
                 </div>;
               })}
             </div>
             <div style={{ background: T.isLight ? "rgba(245,158,11,.1)" : "rgba(255,215,0,.06)", border:"1px solid " + (T.isLight ? "rgba(217,119,6,.3)" : "rgba(255,215,0,.18)"), borderRadius:7, padding:8 }}>
-              <div style={{ fontSize:10, color: T.isLight ? "#92400e" : "#ffd700", fontWeight:700, marginBottom:2 }}>FUN FACT</div>
+              <div style={{ fontSize:11, color: T.isLight ? "#92400e" : "#ffd700", fontWeight:700, marginBottom:2 }}>FUN FACT</div>
               <p style={{ fontSize:13,color:T.text,lineHeight:1.5,margin:0 }}>{sel.fact}</p>
             </div>
             {getMnemonicForElement(sel.n) && (function() {
@@ -3105,21 +3150,21 @@ function PTView(props) {
               return (
                 <div style={{ marginTop:8,background:"linear-gradient(135deg,rgba(255,64,129,.12),rgba(255,145,0,.08))",border:"1.5px solid rgba(255,64,129,.35)",borderRadius:8,padding:9 }}>
                   <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4 }}>
-                    <div style={{ fontSize:10,color:"#ff4081",fontWeight:900,letterSpacing:0.8,display:"flex",alignItems:"center",gap:4 }}>
+                    <div style={{ fontSize:11,color:"#ff4081",fontWeight:900,letterSpacing:0.8,display:"flex",alignItems:"center",gap:4 }}>
                       <span>🧠</span>
                       <span>MEMORY MNEMONIC (Chemistry Shortcut)</span>
-                      <span style={{ fontSize:8,background:"rgba(255,64,129,.25)",color:"#ff4081",padding:"1px 4px",borderRadius:3,fontWeight:900 }}>VIRAL</span>
+                      <span style={{ fontSize:11,background:"rgba(255,64,129,.25)",color:"#ff4081",padding:"1px 4px",borderRadius:3,fontWeight:900 }}>VIRAL</span>
                     </div>
                     <div style={{ display:"flex",gap:4 }}>
                       <button onClick={function(){speakMnemonic(m.hindi);playBeep("tick");}} title="Listen" style={{ background:"rgba(255,255,255,.08)",border:"1px solid "+T.borderSoft,borderRadius:5,padding:"2px 6px",fontSize:11,cursor:"pointer",color:T.text }}>
                         🔊
                       </button>
-                      <button onClick={function(){shareElementTrick(sel, m);}} title="Share to WhatsApp" style={{ background:"rgba(0,230,118,.15)",border:"1px solid rgba(0,230,118,.4)",borderRadius:5,padding:"2px 8px",fontSize:10,fontWeight:800,color:"#00e676",cursor:"pointer",fontFamily:"inherit" }}>
+                      <button onClick={function(){shareElementTrick(sel, m);}} title="Share to WhatsApp" style={{ background:"rgba(0,230,118,.15)",border:"1px solid rgba(0,230,118,.4)",borderRadius:5,padding:"2px 8px",fontSize:11,fontWeight:800,color:"#00e676",cursor:"pointer",fontFamily:"inherit" }}>
                         📤 Share
                       </button>
                     </div>
                   </div>
-                  <div style={{ fontSize:10,color:T.textDim,marginBottom:3 }}>{m.groupTitle}</div>
+                  <div style={{ fontSize:11,color:T.textDim,marginBottom:3 }}>{m.groupTitle}</div>
                   <div style={{ fontSize:13,fontWeight:800,color: T.isLight ? "#92400e" : "#ffd700",marginBottom:6,letterSpacing:0.2 }}>
                     "{m.hindi}"
                   </div>
@@ -3144,7 +3189,7 @@ function PTView(props) {
               <button onClick={function(){setShowCompare(false)}} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:17,cursor:"pointer" }}>X</button>
             </div>
             <CompareView elements={compare} T={T}/>
-            <div style={{ fontSize:10,color:T.textDim,marginTop:8,textAlign:"center",fontStyle:"italic" }}>Green highlights the larger value</div>
+            <div style={{ fontSize:11,color:T.textDim,marginTop:8,textAlign:"center",fontStyle:"italic" }}>Green highlights the larger value</div>
           </div>
         </div>
       )}
@@ -3159,7 +3204,7 @@ function PTView(props) {
             <div style={{ display:"flex",gap:3,flexWrap:"wrap",marginBottom:8 }}>
               {Object.keys(COLOR_PROPS).filter(function(k){return k!=="category"}).map(function(k) {
                 var on = trendProp === k;
-                return <button key={k} onClick={function(){setTrendProp(k)}} style={{ padding:"4px 7px",borderRadius:5,fontSize:10,fontWeight:700,fontFamily:"inherit",cursor:"pointer",background:on?"rgba(64,196,255,.15)":T.surfaceAlt,border:"1px solid "+(on?"rgba(64,196,255,.4)":T.headerBorder),color:on?"#40c4ff":T.textDim }}>{COLOR_PROPS[k].label}</button>;
+                return <button key={k} onClick={function(){setTrendProp(k)}} style={{ padding:"4px 7px",borderRadius:5,fontSize:11,fontWeight:700,fontFamily:"inherit",cursor:"pointer",background:on?"rgba(64,196,255,.15)":T.surfaceAlt,border:"1px solid "+(on?"rgba(64,196,255,.4)":T.headerBorder),color:on?"#40c4ff":T.textDim }}>{COLOR_PROPS[k].label}</button>;
               })}
             </div>
             <div style={{ background:T.surfaceAlt,borderRadius:8,padding:6,border:"1px solid "+T.headerBorder }}>
@@ -3360,13 +3405,13 @@ function MolarMassCalc(props) {
                   <div style={{ display:"flex",alignItems:"center",gap:8 }}>
                     <div style={{ width:24,height:24,borderRadius:4,background:c+"22",color:c,border:"1px solid "+c+"55",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:900 }}>{item.symbol}</div>
                     <div>
-                      <div style={{ fontSize:12,fontWeight:700,color:T.text }}>{item.name} <span style={{ fontSize:10,color:T.textDim }}>×{item.count}</span></div>
-                      <div style={{ fontSize:10,color:T.textDim }}>{item.singleMass.toFixed(3)} u</div>
+                      <div style={{ fontSize:12,fontWeight:700,color:T.text }}>{item.name} <span style={{ fontSize:11,color:T.textDim }}>×{item.count}</span></div>
+                      <div style={{ fontSize:11,color:T.textDim }}>{item.singleMass.toFixed(3)} u</div>
                     </div>
                   </div>
                   <div style={{ textAlign:"right" }}>
                     <div style={{ fontSize:13,fontWeight:800,color:c }}>{item.percent.toFixed(2)}%</div>
-                    <div style={{ fontSize:10,color:T.textDim }}>{item.totalElemMass.toFixed(2)} g/mol</div>
+                    <div style={{ fontSize:11,color:T.textDim }}>{item.totalElemMass.toFixed(2)} g/mol</div>
                   </div>
                 </div>
               );
@@ -3576,7 +3621,7 @@ function EquationBalancerView(props) {
 
       <div style={{ display:"flex",gap:4,flexWrap:"wrap",marginBottom:14 }}>
         {presets.map(function(p) {
-          return <button key={p} onClick={function(){setRawEq(p);playBeep("tick");}} style={{ padding:"4px 8px",borderRadius:6,fontSize:10,fontWeight:700,fontFamily:"inherit",background:rawEq===p?"rgba(64,196,255,.15)":T.surfaceAlt,border:"1px solid "+(rawEq===p?"#40c4ff":T.borderSoft),color:rawEq===p?"#40c4ff":T.textDim,cursor:"pointer" }}>{p}</button>;
+          return <button key={p} onClick={function(){setRawEq(p);playBeep("tick");}} style={{ padding:"4px 8px",borderRadius:6,fontSize:11,fontWeight:700,fontFamily:"inherit",background:rawEq===p?"rgba(64,196,255,.15)":T.surfaceAlt,border:"1px solid "+(rawEq===p?"#40c4ff":T.borderSoft),color:rawEq===p?"#40c4ff":T.textDim,cursor:"pointer" }}>{p}</button>;
         })}
       </div>
 
@@ -3878,7 +3923,7 @@ function FlameBurnerGraphic(props) {
         <g onClick={onToggleAirHole} style={{ cursor:"pointer" }}>
           <rect x="150" y="165" width="20" height="16" rx="2.5" fill="#37474f" stroke={airHoleOpen ? "#40c4ff" : "#ff9100"} strokeWidth="1.2" />
           <circle cx={airHoleOpen ? 160 : 155} cy="173" r="3.5" fill={airHoleOpen ? "#0d1629" : "#455a64"} stroke="#263238" strokeWidth="0.8" style={{ transition: "transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease" }} />
-          <text x="175" y="176" fontSize="7" fill={airHoleOpen ? "#40c4ff" : "#ff9100"} fontWeight="bold" fontFamily="inherit">{airHoleOpen ? "AIR OPEN" : "AIR CLOSED"}</text>
+          <text x="175" y="176" fontSize="10" fill={airHoleOpen ? "#40c4ff" : "#ff9100"} fontWeight="bold" fontFamily="inherit">{airHoleOpen ? "AIR OPEN" : "AIR CLOSED"}</text>
         </g>
 
         <g style={{ transformOrigin:"160px 112px", animation: isBurning ? "flameFlutter 0.3s ease-in-out infinite" : "flameFlutter 0.45s ease-in-out infinite" }}>
@@ -3926,20 +3971,20 @@ function FlameBurnerGraphic(props) {
               {isBurning && <animate attributeName="r" values="2.8;3.4;2.8" dur="0.3s" repeatCount="indefinite" />}
             </circle>
           )}
-          <text x={isBurning ? 210 : 215} y="34" fontSize="7" fill="#94a3b8" fontFamily="inherit">{isBurning ? "TAP WIRE: REMOVE" : "TAP WIRE: DIP IN FLAME"}</text>
+          <text x={isBurning ? 222 : 195} y="66" fontSize="10" fill="#94a3b8" fontFamily="inherit">{isBurning ? "TAP WIRE: REMOVE" : "TAP WIRE: DIP IN FLAME"}</text>
         </g>
       </svg>
 
       {cobaltGlass && (
-        <div style={{ position:"absolute",inset:0,background:"rgba(13,27,84,0.72)",pointerEvents:"none",display:"flex",flexDirection:"column",justifyContent:"space-between",padding:8,boxShadow:"inset 0 0 20px rgba(0,20,120,.8)" }}>
+        <div data-dark="1" style={{ position:"absolute",inset:0,background:"rgba(13,27,84,0.72)",pointerEvents:"none",display:"flex",flexDirection:"column",justifyContent:"space-between",padding:8,boxShadow:"inset 0 0 20px rgba(0,20,120,.8)" }}>
           <div style={{ display:"inline-flex",alignItems:"center",gap:6,background:"rgba(0,0,40,.7)",padding:"4px 8px",borderRadius:6,border:"1px solid #3d5afe",alignSelf:"flex-start" }}>
             <span style={{ fontSize:12 }}>👓</span>
-            <span style={{ fontSize:10,fontWeight:800,color:"#82b1ff",letterSpacing:0.5 }}>COBALT BLUE GLASS ACTIVE</span>
+            <span style={{ fontSize:11,fontWeight:800,color:"#82b1ff",letterSpacing:0.5 }}>COBALT BLUE GLASS ACTIVE</span>
           </div>
           {isNaFiltered && (
             <div style={{ background:"rgba(0,0,0,.75)",border:"1px solid #ffd600",borderRadius:6,padding:"4px 8px",alignSelf:"center",textAlign:"center" }}>
-              <span style={{ fontSize:10,fontWeight:800,color:"#ffd600" }}>589nm Yellow Light Absorbed!</span>
-              <div style={{ fontSize:9,color:"#b0bec5" }}>Cobalt ions absorb yellow, revealing underlying trace violet emissions.</div>
+              <span style={{ fontSize:11,fontWeight:800,color:"#ffd600" }}>589nm Yellow Light Absorbed!</span>
+              <div style={{ fontSize:11,color:"#b0bec5" }}>Cobalt ions absorb yellow, revealing underlying trace violet emissions.</div>
             </div>
           )}
         </div>
@@ -3959,7 +4004,7 @@ function FlameSpectrumBar(props) {
   return (
     <div style={{ background:T.surfaceAlt,borderRadius:10,padding:"10px 12px",margin:"10px 0 0",border:"1px solid "+(isBurning ? salt.flameOuter+"66" : T.borderSoft),transition:"border-color 0.3s ease" }}>
       <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4 }}>
-        <div style={{ fontSize:10,fontWeight:800,letterSpacing:1,color:"#40c4ff" }}>
+        <div style={{ fontSize:11,fontWeight:800,letterSpacing:1,color:"#40c4ff" }}>
           EMISSION SPECTROSCOPY {isBurning ? "• LIVE PEAK" : "• STANDBY"}
         </div>
         <div style={{ fontSize:13,fontWeight:900,color:salt.flameOuter }}>λ = {salt.wavelength} nm</div>
@@ -3973,7 +4018,7 @@ function FlameSpectrumBar(props) {
         }} />
       </div>
 
-      <div style={{ display:"flex",justifyContent:"space-between",fontSize:8,color:T.textDim,fontWeight:700,marginBottom:8 }}>
+      <div style={{ display:"flex",justifyContent:"space-between",fontSize:11,color:T.textDim,fontWeight:700,marginBottom:8 }}>
         <span>380 nm (UV / Violet)</span>
         <span>480 nm (Cyan)</span>
         <span>580 nm (Yellow)</span>
@@ -3982,24 +4027,24 @@ function FlameSpectrumBar(props) {
 
       <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:6 }}>
         <div style={{ background:"rgba(255,255,255,.02)",borderRadius:6,padding:"6px 8px",border:"1px solid "+T.borderSoft }}>
-          <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>PHOTON ENERGY (E = hc/λ)</div>
+          <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>PHOTON ENERGY (E = hc/λ)</div>
           <div style={{ fontSize:11,fontWeight:800,color:T.text,marginTop:1 }}>{salt.energy}</div>
         </div>
         <div style={{ background:"rgba(255,255,255,.02)",borderRadius:6,padding:"6px 8px",border:"1px solid "+T.borderSoft }}>
-          <div style={{ fontSize:8,color:T.textDim,fontWeight:700 }}>FREQUENCY (ν = c/λ)</div>
+          <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>FREQUENCY (ν = c/λ)</div>
           <div style={{ fontSize:11,fontWeight:800,color:T.text,marginTop:1 }}>{salt.freq}</div>
         </div>
       </div>
 
       <div style={{ marginTop:6,background:"rgba(64,196,255,.05)",border:"1px solid rgba(64,196,255,.15)",borderRadius:6,padding:"6px 8px" }}>
-        <div style={{ fontSize:9,color:"#40c4ff",fontWeight:800 }}>ELECTRON TRANSITION</div>
+        <div style={{ fontSize:11,color:"#40c4ff",fontWeight:800 }}>ELECTRON TRANSITION</div>
         <p style={{ fontSize:11,color:T.text,margin:"2px 0 0",lineHeight:1.3 }}>{salt.transition}</p>
       </div>
 
       <div style={{ marginTop:6,background:"rgba(255,215,0,.05)",border:"1px solid rgba(255,215,0,.15)",borderRadius:6,padding:"6px 8px" }}>
-        <div style={{ fontSize:9,color:"#ffd700",fontWeight:800 }}>🎆 PYROTECHNIC & PRACTICAL USE</div>
+        <div style={{ fontSize:11,color:"#ffd700",fontWeight:800 }}>🎆 PYROTECHNIC & PRACTICAL USE</div>
         <p style={{ fontSize:11,color:T.text,margin:"2px 0 0",lineHeight:1.3 }}>{salt.firework}</p>
-        <p style={{ fontSize:10,color:T.textDim,margin:"3px 0 0",lineHeight:1.3,fontStyle:"italic" }}>{salt.fact}</p>
+        <p style={{ fontSize:11,color:T.textDim,margin:"3px 0 0",lineHeight:1.3,fontStyle:"italic" }}>{salt.fact}</p>
       </div>
     </div>
   );
@@ -4111,7 +4156,7 @@ function FlameTestView(props) {
       {mode === "lab" ? (
         <div>
           <div style={{ margin:"10px 0 4px" }}>
-            <div style={{ fontSize:9,color:T.textDim,fontWeight:800,letterSpacing:0.8,marginBottom:6 }}>SELECT CHEMICAL SALT SAMPLE (WATCH GLASSES):</div>
+            <div style={{ fontSize:11,color:T.textDim,fontWeight:800,letterSpacing:0.8,marginBottom:6 }}>SELECT CHEMICAL SALT SAMPLE (WATCH GLASSES):</div>
             <div style={{ display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:4 }}>
               {FLAME_SALTS.map(function(s) {
                 var on = saltId === s.id && isBurning;
@@ -4135,7 +4180,7 @@ function FlameTestView(props) {
                   >
                     <div style={{ width:12,height:12,borderRadius:"50%",background:s.flameOuter,boxShadow:"0 0 5px "+s.flameOuter }} />
                     <span style={{ fontSize:11,fontWeight:900,color:on?s.flameOuter:T.text }}>{s.cation}</span>
-                    <span style={{ fontSize:8,color:T.textDim }}>{s.salt}</span>
+                    <span style={{ fontSize:11,color:T.textDim }}>{s.salt}</span>
                   </button>
                 );
               })}
@@ -4147,7 +4192,7 @@ function FlameTestView(props) {
               <div style={{ fontSize:13,fontWeight:900,color:currentSalt.flameOuter }}>
                 {currentSalt.metal} ({currentSalt.saltName})
               </div>
-              <div style={{ fontSize:10,color:T.textDim,marginTop:1 }}>
+              <div style={{ fontSize:11,color:T.textDim,marginTop:1 }}>
                 Characteristic Flame: <strong style={{ color:T.text }}>{currentSalt.colorName}</strong>
               </div>
             </div>
@@ -4172,7 +4217,7 @@ function FlameTestView(props) {
               }} />
             </div>
 
-            <div style={{ fontSize:10,color:T.textDim,marginBottom:10,textAlign:"center" }}>
+            <div style={{ fontSize:11,color:T.textDim,marginBottom:10,textAlign:"center" }}>
               Observed Emission Peak: <strong style={{ color:"#40c4ff" }}>λ ≈ {mysteryTarget.wavelength} nm</strong>
             </div>
 
@@ -4237,7 +4282,7 @@ function FlameTestView(props) {
                     }}
                   >
                     <div>{opt.metal}</div>
-                    <div style={{ fontSize:9,color:T.textDim,marginTop:2 }}>{opt.cation} • {opt.salt}</div>
+                    <div style={{ fontSize:11,color:T.textDim,marginTop:2 }}>{opt.cation} • {opt.salt}</div>
                   </button>
                 );
               })}
@@ -4251,7 +4296,7 @@ function FlameTestView(props) {
                 <div style={{ fontSize:11,color:T.text,lineHeight:1.3 }}>
                   This was <strong>{mysteryTarget.metal} ({mysteryTarget.cation})</strong> which emits at <strong>{mysteryTarget.wavelength} nm</strong> producing a <strong>{mysteryTarget.colorName}</strong> flame.
                 </div>
-                <div style={{ fontSize:10,color:T.textDim,marginTop:4,fontStyle:"italic" }}>
+                <div style={{ fontSize:11,color:T.textDim,marginTop:4,fontStyle:"italic" }}>
                   {mysteryTarget.fact}
                 </div>
                 <button
@@ -4361,7 +4406,7 @@ function TitrationApparatus(props) {
           return (
             <g key={i}>
               <line x1="154" y1={y} x2="159" y2={y} stroke="rgba(255,255,255,0.6)" strokeWidth="0.8" />
-              <text x="150" y={y+2.5} fontSize="6" fill="#90a4ae" textAnchor="end" fontFamily="inherit">{i * 10}</text>
+              <text x="150" y={y+2.5} fontSize="9" fill="#90a4ae" textAnchor="end" fontFamily="inherit">{i * 10}</text>
             </g>
           );
         })}
@@ -4446,7 +4491,7 @@ function TitrationCurveGraph(props) {
   return (
     <div style={{ background:T.surfaceAlt,borderRadius:10,padding:"8px 10px",margin:"10px 0 0",border:"1px solid "+T.borderSoft }}>
       <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4 }}>
-        <div style={{ fontSize:10,fontWeight:800,letterSpacing:1,color:"#40c4ff" }}>TITRATION CURVE (pH vs V_NaOH)</div>
+        <div style={{ fontSize:11,fontWeight:800,color:"#40c4ff" }}>TITRATION CURVE (pH vs mL)</div>
         <div style={{ fontSize:11,fontWeight:900,color:currentPH>=7?"#00e676":"#ff5252" }}>
           pH {currentPH.toFixed(2)} • {currentVol.toFixed(1)} mL
         </div>
@@ -4454,18 +4499,18 @@ function TitrationCurveGraph(props) {
 
       <svg width="100%" height={H} viewBox={"0 0 "+W+" "+H} preserveAspectRatio="xMidYMid meet">
         <line x1={pad.l} y1={py(7)} x2={W-pad.r} y2={py(7)} stroke="rgba(0,230,118,0.3)" strokeDasharray="3,3" strokeWidth="0.8" />
-        <text x={pad.l-3} y={py(7)+3} fontSize="7" fill="#00e676" textAnchor="end" fontFamily="inherit">7.0</text>
+        <text x={pad.l-3} y={py(7)+3} fontSize="10" fill="#00e676" textAnchor="end" fontFamily="inherit">7.0</text>
 
-        <text x={pad.l-3} y={pad.t+6} fontSize="7" fill={T.textDim} textAnchor="end" fontFamily="inherit">14</text>
-        <text x={pad.l-3} y={pad.t+ih} fontSize="7" fill={T.textDim} textAnchor="end" fontFamily="inherit">0</text>
+        <text x={pad.l-3} y={pad.t+6} fontSize="10" fill={T.textDim} textAnchor="end" fontFamily="inherit">14</text>
+        <text x={pad.l-3} y={pad.t+ih} fontSize="10" fill={T.textDim} textAnchor="end" fontFamily="inherit">0</text>
 
         <line x1={px(20)} y1={pad.t} x2={px(20)} y2={pad.t+ih} stroke="rgba(255,215,0,0.35)" strokeDasharray="2,2" strokeWidth="0.8" />
-        <text x={px(20)} y={pad.t+ih+14} fontSize="7" fill="#ffd700" textAnchor="middle" fontFamily="inherit">20 mL (Eq)</text>
+        <text x={px(20)} y={pad.t+ih+14} fontSize="10" fill="#ffd700" textAnchor="middle" fontFamily="inherit">20 mL (Eq)</text>
 
         {[0, 10, 20, 30, 40].map(function(v) {
           if (v === 20) return null;
           return (
-            <text key={v} x={px(v)} y={pad.t+ih+14} fontSize="7" fill={T.textDim} textAnchor="middle" fontFamily="inherit">{v}</text>
+            <text key={v} x={px(v)} y={pad.t+ih+14} fontSize="10" fill={T.textDim} textAnchor="middle" fontFamily="inherit">{v}</text>
           );
         })}
 
@@ -4586,7 +4631,7 @@ function TitrationView(props) {
   return (
     <div style={{ padding:"10px 12px 24px" }}>
       <div style={{ display:"flex",alignItems:"center",gap:4,marginBottom:8,overflowX:"auto" }}>
-        <span style={{ fontSize:10,fontWeight:800,color:T.textDim,marginRight:4 }}>INDICATOR:</span>
+        <span style={{ fontSize:11,fontWeight:800,color:T.textDim,marginRight:4 }}>INDICATOR:</span>
         {[
           ["phenol", "Phenolphthalein", "#ea80fc"],
           ["methyl", "Methyl Orange", "#ff9800"],
@@ -4598,7 +4643,7 @@ function TitrationView(props) {
               key={ind[0]}
               onClick={function(){setIndicator(ind[0]);playBeep("tick");}}
               style={{
-                flex:1,padding:"5px 8px",borderRadius:12,fontSize:10,fontWeight:800,
+                flex:1,padding:"5px 8px",borderRadius:12,fontSize:11,fontWeight:800,
                 cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",
                 background:on?(ind[2]+"22"):T.surfaceAlt,
                 border:"1px solid "+(on?ind[2]:T.borderSoft),
@@ -4622,11 +4667,11 @@ function TitrationView(props) {
 
       <div style={{ display:"flex",gap:6,margin:"8px 0" }}>
         <div style={{ flex:1,background:T.surfaceAlt,borderRadius:8,padding:"6px 8px",border:"1px solid "+T.borderSoft,textAlign:"center" }}>
-          <div style={{ fontSize:9,color:T.textDim,fontWeight:700 }}>TITRANT ADDED</div>
-          <div style={{ fontSize:15,fontWeight:900,color:"#40c4ff" }}>{vol.toFixed(2)} <span style={{ fontSize:10 }}>mL</span></div>
+          <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>TITRANT ADDED</div>
+          <div style={{ fontSize:15,fontWeight:900,color:"#40c4ff" }}>{vol.toFixed(2)} <span style={{ fontSize:11 }}>mL</span></div>
         </div>
         <div style={{ flex:1,background:T.surfaceAlt,borderRadius:8,padding:"6px 8px",border:"1px solid "+((vol >= 19.0 && vol <= 21.0) ? "#ffd700" : T.borderSoft),textAlign:"center",transition:"border-color 0.2s ease" }}>
-          <div style={{ fontSize:9,color:(vol >= 19.0 && vol <= 21.0) ? "#ffd700" : T.textDim,fontWeight:700 }}>
+          <div style={{ fontSize:11,color:(vol >= 19.0 && vol <= 21.0) ? "#ffd700" : T.textDim,fontWeight:700 }}>
             {vol >= 19.0 && vol <= 21.0 ? "⚡ NEAR EQ POINT" : "SOLUTION pH"}
           </div>
           <div style={{
@@ -4636,7 +4681,7 @@ function TitrationView(props) {
           }}>{ph.toFixed(2)}</div>
         </div>
         <div style={{ flex:1,background:T.surfaceAlt,borderRadius:8,padding:"6px 8px",border:"1px solid "+T.borderSoft,textAlign:"center" }}>
-          <div style={{ fontSize:9,color:T.textDim,fontWeight:700 }}>ANALYTE</div>
+          <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>ANALYTE</div>
           <div style={{ fontSize:12,fontWeight:800,color:T.text,marginTop:2 }}>20 mL HCl</div>
         </div>
       </div>
@@ -5151,20 +5196,12 @@ function StuffedMoleStudio(props) {
   }
 
   function copyShareCard() {
-    var text = "🐹 Meet my Chemistry Stuffed Mole: " + name + "!\\n" +
-               "Celebrating Mole Day & Avogadro's Number: 1 mol = 6.022 x 10²³ particles!\\n" +
+    var text = "🐹 Meet my Chemistry Stuffed Mole: " + name + "!\n" +
+               "Celebrating Mole Day & Avogadro's Number: 1 mol = 6.022 x 10²³ particles!\n" +
                "#stuffedmole #molechemistry #moleday #chemistryideas #amole #moleproject";
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text);
-        showToastMsg("📋 Copied share card to clipboard!");
-      } else {
-        showToastMsg("✨ Sharing ready: " + name);
-      }
-      playBeep("tick");
-      triggerConfettiBurst();
-      maybeShowInterstitial(false);
-    } catch(e) {}
+    shareToSocial(text, "My Chemistry Mole: " + name);
+    playBeep("tick");
+    triggerConfettiBurst();
   }
 
   function downloadCardPNG() {
@@ -5200,11 +5237,15 @@ function StuffedMoleStudio(props) {
       }
 
       ctx.fillStyle = "#00e676";
-      ctx.font = "bold 16px Courier New, monospace";
+      ctx.font = "bold 16px monospace";
       ctx.textAlign = "center";
       ctx.fillText("🧪 LAB CRAFT • MOLE MASCOT", 270, 64);
 
-      var svgEl = document.getElementById("mole-mascot-preview-svg");
+      var svgEl = document.querySelector("#mole-mascot-preview-svg svg").cloneNode(true);
+      // A standalone SVG image needs its own namespace and size
+      svgEl.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      svgEl.setAttribute("width", "540");
+      svgEl.setAttribute("height", "540");
       var xml = new XMLSerializer().serializeToString(svgEl);
       var svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
       var URL = window.URL || window.webkitURL || window;
@@ -5221,11 +5262,11 @@ function StuffedMoleStudio(props) {
         ctx.fill(); ctx.stroke();
 
         ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 15px Courier New, monospace";
+        ctx.font = "bold 15px monospace";
         ctx.fillText("1 MOLE = 6.022 × 10²³ PARTICLES", 270, 463);
 
         ctx.fillStyle = "#111827";
-        ctx.font = "900 28px Courier New, monospace";
+        ctx.font = "900 28px monospace";
         ctx.fillText("🐹 " + name, 270, 560);
 
         ctx.fillStyle = "#e91e63";
@@ -5233,23 +5274,23 @@ function StuffedMoleStudio(props) {
         ctx.fillText("★ PINTEREST TRENDING • CHEMISTRY MOLE DAY ★", 270, 595);
 
         ctx.fillStyle = "#6b7280";
-        ctx.font = "12px Courier New, monospace";
+        ctx.font = "12px monospace";
         ctx.fillText("#stuffedmole #molechemistry #moleday #chemistryideas", 270, 630);
 
-        var a = document.createElement("a");
-        a.download = "stuffed-mole-" + name.toLowerCase().replace(/[^a-z0-9]/g, "-") + ".png";
-        a.href = canvas.toDataURL("image/png");
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        var saved = saveImageToDevice(canvas.toDataURL("image/png"), "stuffed-mole-" + (name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "card") + ".png");
+        if (!saved) showToastMsg("⚠️ Could not save the image");
         URL.revokeObjectURL(blobURL);
         setTimeout(function() {
           maybeShowInterstitial(true);
         }, 600);
       };
+      img.onerror = function() {
+        URL.revokeObjectURL(blobURL);
+        showToastMsg("⚠️ Could not save the image");
+      };
       img.src = blobURL;
     } catch(err) {
-      showToastMsg("✨ Saved Stuffed Mole details!");
+      showToastMsg("⚠️ Could not save the image");
     }
   }
 
@@ -5269,7 +5310,7 @@ function StuffedMoleStudio(props) {
       <div style={{ textAlign: "center", marginBottom: 12 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "rgba(255,64,129,.14)", padding: "3px 10px", borderRadius: 12, border: "1px solid rgba(255,64,129,.35)", marginBottom: 4 }}>
           <span style={{ fontSize: 13 }}>📌</span>
-          <span style={{ fontSize: 10, fontWeight: 900, color: "#ff4081", letterSpacing: 1 }}>PINTEREST TRENDING • STUFFED MOLE</span>
+          <span style={{ fontSize: 11, fontWeight: 900, color: "#ff4081", letterSpacing: 1 }}>PINTEREST TRENDING • STUFFED MOLE</span>
         </div>
         <h2 style={{ fontSize: 20, fontWeight: 900, color: isLight ? "#111" : "#fff", margin: 0 }}>
           🧸 STUFFED MOLE STUDIO
@@ -5309,10 +5350,10 @@ function StuffedMoleStudio(props) {
           <div style={{ fontSize: 18, fontWeight: 900, color: isLight ? "#111" : "#00e676" }}>
             {name || "Unnamed Mole"}
           </div>
-          <div style={{ fontSize: 10, color: isLight ? "#555" : "#ff4081", fontWeight: 800, letterSpacing: 1, marginTop: 2 }}>
+          <div style={{ fontSize: 11, color: isLight ? "#555" : "#ff4081", fontWeight: 800, letterSpacing: 1, marginTop: 2 }}>
             CHIEF CLASSROOM & LAB MASCOT
           </div>
-          <div style={{ display: "inline-block", marginTop: 4, padding: "2px 8px", borderRadius: 10, background: isLight ? "#eef2f7" : "rgba(0,230,118,.1)", border: "1px solid rgba(0,230,118,.3)", fontSize: 10, color: isLight ? "#00897b" : "#00e676", fontWeight: 700 }}>
+          <div style={{ display: "inline-block", marginTop: 4, padding: "2px 8px", borderRadius: 10, background: isLight ? "#eef2f7" : "rgba(0,230,118,.1)", border: "1px solid rgba(0,230,118,.3)", fontSize: 11, color: isLight ? "#00897b" : "#00e676", fontWeight: 700 }}>
             1 mol = 6.022 × 10²³ particles
           </div>
         </div>
@@ -5378,7 +5419,7 @@ function StuffedMoleStudio(props) {
                   key={p}
                   onClick={function() { setName(p); playBeep("tick"); }}
                   style={{
-                    padding: "3px 8px", borderRadius: 6, fontSize: 10, fontWeight: 700,
+                    padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700,
                     background: on ? "rgba(0,230,118,.2)" : T.surfaceAlt,
                     border: "1px solid " + (on ? "#00e676" : T.borderSoft),
                     color: on ? "#00e676" : T.textDim, cursor: "pointer", fontFamily: "inherit"
@@ -5710,12 +5751,7 @@ function MoleDrawingStudio(props) {
   }
 
   function downloadUserDrawing(url) {
-    var a = document.createElement("a");
-    a.download = "my-mole-drawing.png";
-    a.href = url;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    saveImageToDevice(url, "my-mole-drawing-" + Date.now() + ".png");
     setTimeout(function() {
       maybeShowInterstitial(true);
     }, 500);
@@ -5735,7 +5771,7 @@ function MoleDrawingStudio(props) {
       <div style={{ textAlign: "center", marginBottom: 12 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "rgba(0,230,118,.12)", padding: "3px 10px", borderRadius: 12, border: "1px solid rgba(0,230,118,.35)", marginBottom: 4 }}>
           <span style={{ fontSize: 13 }}>✏️</span>
-          <span style={{ fontSize: 10, fontWeight: 900, color: "#00e676", letterSpacing: 1 }}>PINTEREST TRENDING • MOLE DRAWING</span>
+          <span style={{ fontSize: 11, fontWeight: 900, color: "#00e676", letterSpacing: 1 }}>PINTEREST TRENDING • MOLE DRAWING</span>
         </div>
         <h2 style={{ fontSize: 20, fontWeight: 900, color: isLight ? "#111" : "#fff", margin: 0 }}>
           🎨 MOLE DRAWING STUDIO
@@ -5761,7 +5797,7 @@ function MoleDrawingStudio(props) {
                     width: 22, height: 22, borderRadius: "50%", border: "none",
                     background: activeStep === idx ? "#00e676" : T.surfaceAlt,
                     color: activeStep === idx ? "#000" : T.textDim,
-                    fontWeight: 900, fontSize: 10, cursor: "pointer"
+                    fontWeight: 900, fontSize: 11, cursor: "pointer"
                   }}
                 >
                   {s.num}
@@ -5844,7 +5880,7 @@ function MoleDrawingStudio(props) {
                   key={w}
                   onClick={function() { setLineWidth(w); playBeep("tick"); }}
                   style={{
-                    padding: "3px 10px", borderRadius: 6, fontSize: 10, fontWeight: 800,
+                    padding: "3px 10px", borderRadius: 6, fontSize: 11, fontWeight: 800,
                     background: lineWidth === w ? "#00e676" : "transparent",
                     color: lineWidth === w ? "#000" : T.textDim,
                     border: "1px solid " + (lineWidth === w ? "#00e676" : T.borderSoft),
@@ -5908,14 +5944,14 @@ function MoleDrawingStudio(props) {
                     <button
                       onClick={function() { downloadUserDrawing(url); }}
                       title="Download"
-                      style={{ flex: 1, padding: "4px", fontSize: 10, background: "transparent", border: "none", color: "#00e676", cursor: "pointer" }}
+                      style={{ flex: 1, padding: "4px", fontSize: 11, background: "transparent", border: "none", color: "#00e676", cursor: "pointer" }}
                     >
                       📥
                     </button>
                     <button
                       onClick={function() { deleteDrawing(idx); }}
                       title="Delete"
-                      style={{ flex: 1, padding: "4px", fontSize: 10, background: "transparent", border: "none", color: "#ef5350", cursor: "pointer" }}
+                      style={{ flex: 1, padding: "4px", fontSize: 11, background: "transparent", border: "none", color: "#ef5350", cursor: "pointer" }}
                     >
                       ✕
                     </button>
@@ -6006,7 +6042,7 @@ function MoleChemistryLab(props) {
       <div style={{ textAlign: "center", marginBottom: 12 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "rgba(0,229,255,.12)", padding: "3px 10px", borderRadius: 12, border: "1px solid rgba(0,229,255,.35)", marginBottom: 4 }}>
           <span style={{ fontSize: 13 }}>⚖️</span>
-          <span style={{ fontSize: 10, fontWeight: 900, color: "#00e5ff", letterSpacing: 1 }}>MOLE CHEMISTRY • 4-WAY CONVERTER</span>
+          <span style={{ fontSize: 11, fontWeight: 900, color: "#00e5ff", letterSpacing: 1 }}>MOLE CHEMISTRY • 4-WAY CONVERTER</span>
         </div>
         <h2 style={{ fontSize: 20, fontWeight: 900, color: isLight ? "#111" : "#fff", margin: 0 }}>
           ⚗️ MOLE CHEMISTRY LAB
@@ -6051,7 +6087,7 @@ function MoleChemistryLab(props) {
           }}
         />
         {customMass && (
-          <div style={{ fontSize: 10, color: "#00e676", marginTop: 3, fontWeight: 700 }}>
+          <div style={{ fontSize: 11, color: "#00e676", marginTop: 3, fontWeight: 700 }}>
             ✓ Molar Mass: {customMass.toFixed(3)} g/mol
           </div>
         )}
@@ -6082,18 +6118,18 @@ function MoleChemistryLab(props) {
                   width="46"
                   height={Math.min(76, moles * 25)}
                   rx="4"
-                  fill="url(#flaskLiquidGrad)"
+                  fill="#40c4ff"
                   opacity="0.8"
                 />
               )}
             </svg>
-            <div style={{ fontSize: 9, color: T.textMute, marginTop: 2 }}>{litersSTP} L (STP)</div>
+            <div style={{ fontSize: 11, color: T.textMute, marginTop: -4, whiteSpace: "nowrap" }}>{litersSTP} L (STP)</div>
           </div>
 
           {/* Digital Scale Display */}
           <div>
-            <div style={{ fontSize: 10, color: T.textDim, fontWeight: 800, letterSpacing: 1 }}>DIGITAL LAB BALANCE</div>
-            <div style={{
+            <div style={{ fontSize: 11, color: T.textDim, fontWeight: 800, letterSpacing: 1 }}>DIGITAL LAB BALANCE</div>
+            <div data-dark="1" style={{
               background: "#060710", border: "1.5px solid #00e676", borderRadius: 8,
               padding: "8px 16px", marginTop: 4, display: "inline-block"
             }}>
@@ -6105,7 +6141,7 @@ function MoleChemistryLab(props) {
             <div style={{ fontSize: 11, color: isLight ? "#333" : "#fff", fontWeight: 800, marginTop: 4 }}>
               {activeSub.name} ({customFormula || activeSub.formula})
             </div>
-            <div style={{ fontSize: 10, color: T.textDim }}>
+            <div style={{ fontSize: 11, color: T.textDim }}>
               M = {currentMolarMass.toFixed(2)} g/mol
             </div>
           </div>
@@ -6158,7 +6194,7 @@ function MoleChemistryLab(props) {
             <span style={{ color: "#ff4081" }}>Particles (N = n × NA):</span>
             <span style={{ color: "#ff4081" }}>{particlesSci}</span>
           </div>
-          <div style={{ fontSize: 10, color: T.textDim }}>
+          <div style={{ fontSize: 11, color: T.textDim }}>
             = {(moles * 602200000000000000000000).toExponential(3)} individual atoms/molecules
           </div>
         </div>
@@ -6429,7 +6465,7 @@ function MoleProjectsGallery(props) {
       <div style={{ textAlign: "center", marginBottom: 12 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "rgba(255,64,129,.14)", padding: "3px 10px", borderRadius: 12, border: "1px solid rgba(255,64,129,.35)", marginBottom: 4 }}>
           <span style={{ fontSize: 13 }}>💡</span>
-          <span style={{ fontSize: 10, fontWeight: 900, color: "#ff4081", letterSpacing: 1 }}>PINTEREST TRENDING • CHEMISTRY IDEAS</span>
+          <span style={{ fontSize: 11, fontWeight: 900, color: "#ff4081", letterSpacing: 1 }}>PINTEREST TRENDING • CHEMISTRY IDEAS</span>
         </div>
         <h2 style={{ fontSize: 20, fontWeight: 900, color: isLight ? "#111" : "#fff", margin: 0 }}>
           💡 MOLE PROJECTS & IDEAS
@@ -6511,7 +6547,7 @@ function MoleProjectsGallery(props) {
                       {isBookmarked ? "⭐" : "☆"}
                     </button>
                   </div>
-                  <div style={{ fontSize: 10, color: "#ff4081", fontWeight: 700, marginTop: 2 }}>
+                  <div style={{ fontSize: 11, color: "#ff4081", fontWeight: 700, marginTop: 2 }}>
                     ⏱️ {item.difficulty}
                   </div>
                   <div style={{ fontSize: 11, color: T.textDim, marginTop: 4, lineHeight: 1.35 }}>
@@ -6522,7 +6558,7 @@ function MoleProjectsGallery(props) {
                     {item.tags.map(function(t) {
                       return (
                         <span key={t} style={{
-                          fontSize: 9, padding: "1px 6px", borderRadius: 4,
+                          fontSize: 11, padding: "1px 6px", borderRadius: 4,
                           background: "rgba(0,230,118,.1)", color: "#00e676",
                           border: "1px solid rgba(0,230,118,.25)", fontWeight: 700
                         }}>
@@ -6539,7 +6575,7 @@ function MoleProjectsGallery(props) {
                 <button
                   onClick={function() { setExpandedId(isExpanded ? null : item.id); playBeep("tick"); }}
                   style={{
-                    padding: "4px 10px", borderRadius: 6, fontSize: 10, fontWeight: 800,
+                    padding: "4px 10px", borderRadius: 6, fontSize: 11, fontWeight: 800,
                     background: isExpanded ? "rgba(0,230,118,.15)" : T.surfaceAlt,
                     border: "1px solid " + (isExpanded ? "#00e676" : T.borderSoft),
                     color: isExpanded ? "#00e676" : T.textDim, cursor: "pointer"
@@ -6585,7 +6621,7 @@ function MoleProjectsGallery(props) {
 
                   {/* Chemistry takeaway */}
                   <div style={{ background: "rgba(0,230,118,.08)", border: "1px solid rgba(0,230,118,.25)", borderRadius: 8, padding: "6px 10px" }}>
-                    <div style={{ fontSize: 10, fontWeight: 900, color: "#00e676" }}>🔬 CHEMISTRY LEARNING CONCEPT:</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: "#00e676" }}>🔬 CHEMISTRY LEARNING CONCEPT:</div>
                     <div style={{ fontSize: 11, color: T.text, marginTop: 2 }}>{item.concept}</div>
                   </div>
                 </div>
@@ -6644,7 +6680,7 @@ function MoleDayPartyView(props) {
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "rgba(255,215,0,.14)", padding: "3px 10px", borderRadius: 12, border: "1px solid rgba(255,215,0,.35)", marginBottom: 4 }}>
           <span style={{ fontSize: 13 }}>🎉</span>
-          <span style={{ fontSize: 10, fontWeight: 900, color: "#ffd700", letterSpacing: 1 }}>OCTOBER 23 • 6:02 AM TO 6:02 PM</span>
+          <span style={{ fontSize: 11, fontWeight: 900, color: "#ffd700", letterSpacing: 1 }}>OCTOBER 23 • 6:02 AM TO 6:02 PM</span>
         </div>
         <h2 style={{ fontSize: 22, fontWeight: 900, color: isLight ? "#111" : "#fff", margin: 0 }}>
           🎉 MOLE DAY CELEBRATION
@@ -6672,14 +6708,14 @@ function MoleDayPartyView(props) {
             { label: "SEC", val: timeLeft.seconds }
           ].map(function(box) {
             return (
-              <div key={box.label} style={{
+              <div data-dark="1" key={box.label} style={{
                 background: "#060710", border: "1px solid #ffd700", borderRadius: 8,
                 padding: "8px 10px", minWidth: 54
               }}>
                 <div style={{ fontSize: 22, fontWeight: 900, color: "#ffd700", fontFamily: "monospace" }}>
                   {box.val < 10 ? "0" + box.val : box.val}
                 </div>
-                <div style={{ fontSize: 9, color: T.textMute, fontWeight: 700, marginTop: 2 }}>{box.label}</div>
+                <div style={{ fontSize: 11, color: T.textMute, fontWeight: 700, marginTop: 2 }}>{box.label}</div>
               </div>
             );
           })}
@@ -6713,7 +6749,7 @@ function MoleDayPartyView(props) {
           <div style={{ fontSize: 12, color: T.text, marginTop: 2 }}>
             Awarded to a Certified Chemistry Explorer
           </div>
-          <div style={{ fontSize: 10, color: T.textDim, marginTop: 4 }}>
+          <div style={{ fontSize: 11, color: T.textDim, marginTop: 4 }}>
             "In recognition of honoring 6.022 × 10²³ particles and promoting creative science education!"
           </div>
         </div>
@@ -6728,9 +6764,9 @@ function MoleDayPartyView(props) {
           Mole Day was founded on May 15, 1991, by <strong>Maurice Oehler</strong>, a high school chemistry teacher from Prairie du Chien, Wisconsin.
         </p>
         <p style={{ fontSize: 11, color: T.textDim, lineHeight: 1.4, margin: "0 0 6px" }}>
-          Celebrated from <strong>6:02 AM to 6:02 PM on October 23 (10/23)</strong>, it turns Avogadro's number ($6.02 \times 10^{23}$) into an international celebration of curiosity, stuffed animals, and science fun.
+          Celebrated from <strong>6:02 AM to 6:02 PM on October 23 (10/23)</strong>, it turns Avogadro's number (6.02 × 10²³) into an international celebration of curiosity, stuffed animals, and science fun.
         </p>
-        <div style={{ fontSize: 10, fontWeight: 800, color: "#ff4081", marginTop: 4 }}>
+        <div style={{ fontSize: 11, fontWeight: 800, color: "#ff4081", marginTop: 4 }}>
           HISTORICAL THEMES: "Mole-y-wood", "Molar Express", "Rock 'n' Mole", "Animole Kingdom", "Avogadro's Number 1 Hit"!
         </div>
       </div>
@@ -6774,7 +6810,7 @@ function MoleHubView(props) {
         borderBottom: "1px solid " + T.borderSoft,
         padding: "6px 10px", display: "flex", gap: 5, overflowX: "auto", whiteSpace: "nowrap"
       }}>
-        <span style={{ fontSize: 10, fontWeight: 900, color: "#ff4081", alignSelf: "center" }}>
+        <span style={{ fontSize: 11, fontWeight: 900, color: "#ff4081", alignSelf: "center" }}>
           📌 TRENDS:
         </span>
         {KEYWORDS.map(function(k, idx) {
@@ -6783,7 +6819,7 @@ function MoleHubView(props) {
               key={idx}
               onClick={function() { setSubTab(k.tab); playBeep("tick"); }}
               style={{
-                padding: "2px 8px", borderRadius: 12, fontSize: 9.5, fontWeight: 700,
+                padding: "2px 8px", borderRadius: 12, fontSize: 11, fontWeight: 700,
                 background: subTab === k.tab ? "rgba(255,64,129,.18)" : T.surfaceAlt,
                 border: "1px solid " + (subTab === k.tab ? "#ff4081" : T.borderSoft),
                 color: subTab === k.tab ? "#ff4081" : T.textDim,
@@ -6797,7 +6833,7 @@ function MoleHubView(props) {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div style={{ display: "flex", gap: 4, padding: "8px 10px 0", justifyContent: "center", overflowX: "auto" }}>
+      <div style={{ display: "flex", gap: 4, padding: "8px 10px 0", overflowX: "auto" }}>
         {SUB_TABS.map(function(t) {
           var on = subTab === t.id;
           return (
@@ -6805,7 +6841,7 @@ function MoleHubView(props) {
               key={t.id}
               onClick={function() { setSubTab(t.id); playBeep("tick"); }}
               style={{
-                flex: 1, minWidth: 64, padding: "7px 2px", borderRadius: 12, fontSize: 11, fontWeight: 800,
+                flex: "1 0 auto", padding: "7px 10px", borderRadius: 12, fontSize: 11, fontWeight: 800,
                 cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
                 background: on ? (t.color + "22") : T.surfaceAlt,
                 border: "1.5px solid " + (on ? t.color : T.borderSoft),
@@ -6839,7 +6875,7 @@ function CalcAndToolsView(props) {
 
   return (
     <div>
-      <div style={{ display:"flex",gap:4,padding:"8px 10px 0",justifyContent:"center",overflowX:"auto" }}>
+      <div style={{ display:"flex",gap:4,padding:"8px 10px 0",overflowX:"auto" }}>
         {[
           ["flame", "🔥 Flame", "#ff9100"],
           ["titration", "💧 Titration", "#00e5ff"],
@@ -6853,7 +6889,7 @@ function CalcAndToolsView(props) {
               key={t[0]}
               onClick={function(){setToolMode(t[0]);playBeep("tick");}}
               style={{
-                flex:1,minWidth:70,padding:"7px 2px",borderRadius:12,fontSize:11,fontWeight:800,
+                flex:"1 0 auto",padding:"7px 10px",borderRadius:12,fontSize:11,fontWeight:800,
                 cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",
                 background:on ? (t[2]+"22") : T.surfaceAlt,
                 border:"1.5px solid "+(on ? t[2] : T.borderSoft),
@@ -6894,15 +6930,27 @@ const QUIZ_QUESTIONS = [
   { q:"What is the golden-yellow precipitate formed in the 'Golden Rain' experiment?", opts:["Lead Iodide (PbI2)","Copper Oxide (CuO)","Silver Chloride (AgCl)","Barium Sulfate"], a:0, exp:"Pb(NO3)2 + 2KI produces brilliant golden-yellow lead iodide (PbI2) precipitate." },
 ];
 
+const QUIZ_LENGTH = 10;
+
+function pickQuizQuestions() {
+  var pool = QUIZ_QUESTIONS.slice();
+  for (var i = pool.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+  }
+  return pool.slice(0, QUIZ_LENGTH);
+}
+
 function QuizView(props) {
   var T = props.T;
+  var [questions, setQuestions] = useState(pickQuizQuestions);
   var [qIndex, setQIndex] = useState(0);
   var [selected, setSelected] = useState(null);
   var [score, setScore] = useState(0);
   var [streak, setStreak] = useState(0);
   var [finished, setFinished] = useState(false);
 
-  var currentQ = QUIZ_QUESTIONS[qIndex];
+  var currentQ = questions[qIndex];
 
   function handleSelect(i) {
     if (selected !== null) return;
@@ -6929,7 +6977,8 @@ function QuizView(props) {
     } else {
       setFinished(true);
       if (props.awardXP) {
-        props.awardXP(30 + score * 5, null, "Quiz Complete (" + score + "/10)");
+        // XP once per day, so replaying cannot farm it
+        props.awardXP(30 + score * 5, "quiz:" + getTodayDateKey(), "Quiz Complete (" + score + "/10)");
       }
       if (props.markDailyBonusDone && getDailyBonusMission().id === "daily_quiz") {
         props.markDailyBonusDone();
@@ -6939,6 +6988,7 @@ function QuizView(props) {
   }
 
   function restartQuiz() {
+    setQuestions(pickQuizQuestions());
     setQIndex(0);
     setSelected(null);
     setScore(0);
@@ -7062,6 +7112,29 @@ function getChemleDayNumber() {
   var now = new Date();
   var todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   return Math.max(1, Math.floor((todayUtc - epoch) / 86400000));
+}
+
+function loadChemleStats() {
+  var stats = { played: 0, won: 0, currentStreak: 0, maxStreak: 0, dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 } };
+  try {
+    var saved = JSON.parse(localStorage.getItem("labcraft_chemle_stats") || "null");
+    if (saved && typeof saved === "object") stats = Object.assign(stats, saved);
+  } catch (e) {}
+  var today = getChemleDayNumber();
+  if (typeof stats.lastWonDay !== "number") {
+    // Saves from before lastWonDay existed: recover it from the stored daily guesses
+    stats.lastWonDay = 0;
+    [today, today - 1].some(function(day) {
+      try {
+        var target = getDailyChemleElement(day);
+        var won = JSON.parse(localStorage.getItem("labcraft_chemle_day_" + day) || "[]").some(function(g) { return g.n === target.n; });
+        if (won) stats.lastWonDay = day;
+        return won;
+      } catch (e) { return false; }
+    });
+  }
+  if (stats.lastWonDay < today - 1) stats.currentStreak = 0;
+  return stats;
 }
 
 function getDailyChemleElement(dayNum) {
@@ -7240,13 +7313,13 @@ function MegaFXStudioModal(props) {
             <div style={{ display:"flex",alignItems:"center",gap:6 }}>
               <span style={{ fontSize:22 }}>💥</span>
               <span style={{ fontSize:16,fontWeight:900,color:"#00e5ff",letterSpacing:1 }}>MEGA FX CHEMISTRY STUDIO</span>
-              <span style={{ fontSize:8,background:"linear-gradient(135deg,#ff1744,#ff4081)",color:"#fff",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>VIRAL</span>
+              <span style={{ fontSize:11,background:"linear-gradient(135deg,#ff1744,#ff4081)",color:"#fff",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>VIRAL</span>
             </div>
-            <div style={{ fontSize:10,color:T.textDim,marginTop:2 }}>
+            <div style={{ fontSize:11,color:T.textDim,marginTop:2 }}>
               High-Sensory Visual Physics • Viral Reactions Simulator
             </div>
           </div>
-          <button onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>✕</button>
+          <button aria-label="Close" onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center" }}>✕</button>
         </div>
 
         {/* FX Switcher Tabs */}
@@ -7263,7 +7336,7 @@ function MegaFXStudioModal(props) {
                 key={pair[0]}
                 onClick={function(){ setFxTab(pair[0]); playBeep("tick"); }}
                 style={{
-                  flex:1,padding:"7px 6px",borderRadius:8,border:"none",fontSize:10.5,fontWeight:800,
+                  flex:1,padding:"7px 6px",borderRadius:8,border:"none",fontSize:11,fontWeight:800,
                   cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",
                   background:on?"linear-gradient(135deg,#00e5ff,#0091ea)":"transparent",
                   color:on?"#000":T.textDim
@@ -7280,7 +7353,7 @@ function MegaFXStudioModal(props) {
           <div style={{ display:"flex",flexDirection:"column",gap:8,overflowY:"auto" }}>
             
             {/* Visual Canvas Stage */}
-            <div style={{ height:180,background:"radial-gradient(ellipse at bottom,#152033 0%,#090d16 80%)",borderRadius:12,border:"1.5px solid rgba(0,229,255,.3)",position:"relative",overflow:"hidden",display:"flex",alignItems:"flex-end",justifyContent:"center",paddingBottom:12 }}>
+            <div data-dark="1" style={{ height:180,background:"radial-gradient(ellipse at bottom,#152033 0%,#090d16 80%)",borderRadius:12,border:"1.5px solid rgba(0,229,255,.3)",position:"relative",overflow:"hidden",display:"flex",alignItems:"flex-end",justifyContent:"center",paddingBottom:12 }}>
               
               {/* Steamy Vapor clouds */}
               {isFoaming && (
@@ -7290,7 +7363,7 @@ function MegaFXStudioModal(props) {
               )}
 
               {/* Live Temperature Readout */}
-              <div style={{ position:"absolute",top:8,right:10,background:"rgba(0,0,0,.6)",borderRadius:8,padding:"3px 8px",border:"1px solid "+(foamTemp>70?"#ff5252":"#00e676"),fontSize:10,fontWeight:900,color:foamTemp>70?"#ff5252":"#00e676" }}>
+              <div style={{ position:"absolute",top:8,right:10,background:"rgba(0,0,0,.6)",borderRadius:8,padding:"3px 8px",border:"1px solid "+(foamTemp>70?"#ff5252":"#00e676"),fontSize:11,fontWeight:900,color:foamTemp>70?"#ff5252":"#00e676" }}>
                 🌡️ {foamTemp}°C {foamTemp > 70 ? "(BOILING STEAM)" : ""}
               </div>
 
@@ -7326,7 +7399,7 @@ function MegaFXStudioModal(props) {
 
             {/* Controls */}
             <div style={{ background:T.surfaceAlt,borderRadius:10,padding:10,border:"1px solid "+T.borderSoft }}>
-              <div style={{ fontSize:10,fontWeight:800,color:T.textDim,marginBottom:4 }}>CONCENTRATION (Strength):</div>
+              <div style={{ fontSize:11,fontWeight:800,color:T.textDim,marginBottom:4 }}>CONCENTRATION (Strength):</div>
               <div style={{ display:"flex",gap:4,marginBottom:8 }}>
                 {[
                   [3, "3% Household Antiseptic"],
@@ -7338,7 +7411,7 @@ function MegaFXStudioModal(props) {
                     <button
                       key={item[0]}
                       onClick={function(){ setPeroxideConc(item[0]); playBeep("tick"); }}
-                      style={{ flex:1,padding:"5px 2px",borderRadius:6,fontSize:9.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(0,229,255,.2)":T.isLight?"#eee":"#182030",border:"1px solid "+(on?"#00e5ff":T.borderSoft),color:on?"#00e5ff":T.textDim }}
+                      style={{ flex:1,padding:"5px 2px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(0,229,255,.2)":T.isLight?"#eee":"#182030",border:"1px solid "+(on?"#00e5ff":T.borderSoft),color:on?"#00e5ff":T.textDim }}
                     >
                       {item[1]}
                     </button>
@@ -7347,7 +7420,7 @@ function MegaFXStudioModal(props) {
               </div>
 
               <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8 }}>
-                <span style={{ fontSize:10,fontWeight:800,color:T.textDim }}>FOAM DYE COLOR:</span>
+                <span style={{ fontSize:11,fontWeight:800,color:T.textDim }}>FOAM DYE COLOR:</span>
                 <div style={{ display:"flex",gap:4 }}>
                   {[
                     ["#00e5ff", "Cyan"],
@@ -7367,10 +7440,10 @@ function MegaFXStudioModal(props) {
               </div>
 
               <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center" }}>
-                <span style={{ fontSize:10,fontWeight:800,color:T.textDim }}>DISH SOAP (Foam Agent):</span>
+                <span style={{ fontSize:11,fontWeight:800,color:T.textDim }}>DISH SOAP (Foam Agent):</span>
                 <button
                   onClick={function(){ setHasSoap(!hasSoap); playBeep("tick"); }}
-                  style={{ padding:"3px 10px",borderRadius:6,fontSize:10,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:hasSoap?"rgba(0,230,118,.2)":"rgba(255,80,80,.2)",border:"1px solid "+(hasSoap?"#00e676":"#ff5252"),color:hasSoap?"#00e676":"#ff5252" }}
+                  style={{ padding:"3px 10px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:hasSoap?"rgba(0,230,118,.2)":"rgba(255,80,80,.2)",border:"1px solid "+(hasSoap?"#00e676":"#ff5252"),color:hasSoap?"#00e676":"#ff5252" }}
                 >
                   {hasSoap ? "🧼 Soap ON (Massive Foam)" : "🚫 No Soap (Steam Only)"}
                 </button>
@@ -7409,11 +7482,11 @@ function MegaFXStudioModal(props) {
           <div style={{ display:"flex",flexDirection:"column",gap:8,overflowY:"auto" }}>
             
             {/* Visual Dark Room Stage */}
-            <div style={{ height:180,background:isDarkRoom?"#020409":"#f0f4f8",borderRadius:12,border:"1.5px solid "+(isGlowActive?"#00e5ff":"rgba(255,255,255,.1)"),position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",transition: "transform 0.4s ease, opacity 0.4s ease, background-color 0.4s ease, border-color 0.4s ease" }}>
+            <div data-dark={isDarkRoom ? "1" : undefined} style={{ height:180,background:isDarkRoom?"#020409":"#f0f4f8",borderRadius:12,border:"1.5px solid "+(isGlowActive?"#00e5ff":"rgba(255,255,255,.1)"),position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",transition: "transform 0.4s ease, opacity 0.4s ease, background-color 0.4s ease, border-color 0.4s ease" }}>
               
               {/* CSI Crime Scene Banner */}
               {isDarkRoom && isGlowActive && (
-                <div style={{ position:"absolute",top:8,background:"rgba(0,229,255,.15)",border:"1px solid #00e5ff",borderRadius:6,padding:"2px 8px",fontSize:9,fontWeight:900,color:"#00e5ff",letterSpacing:1,animation:"glow 1.5s infinite" }}>
+                <div style={{ position:"absolute",top:8,background:"rgba(0,229,255,.15)",border:"1px solid #00e5ff",borderRadius:6,padding:"2px 8px",fontSize:11,fontWeight:900,color:"#00e5ff",letterSpacing:1,animation:"glow 1.5s infinite" }}>
                   🚨 CSI FORENSIC BLOOD DETECTED (λ = 425 nm) 🚨
                 </div>
               )}
@@ -7456,16 +7529,16 @@ function MegaFXStudioModal(props) {
             {/* Controls */}
             <div style={{ background:T.surfaceAlt,borderRadius:10,padding:10,border:"1px solid "+T.borderSoft }}>
               <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8 }}>
-                <span style={{ fontSize:10,fontWeight:800,color:T.textDim }}>ROOM LIGHTING (Ambience):</span>
+                <span style={{ fontSize:11,fontWeight:800,color:T.textDim }}>ROOM LIGHTING (Ambience):</span>
                 <button
                   onClick={function(){ setIsDarkRoom(!isDarkRoom); playBeep("tick"); }}
-                  style={{ padding:"4px 10px",borderRadius:6,fontSize:10,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:isDarkRoom?"rgba(0,229,255,.2)":"rgba(255,215,0,.2)",border:"1px solid "+(isDarkRoom?"#00e5ff":"#ffd700"),color:isDarkRoom?"#00e5ff":"#ffd700" }}
+                  style={{ padding:"4px 10px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:isDarkRoom?"rgba(0,229,255,.2)":"rgba(255,215,0,.2)",border:"1px solid "+(isDarkRoom?"#00e5ff":"#ffd700"),color:isDarkRoom?"#00e5ff":"#ffd700" }}
                 >
                   {isDarkRoom ? "🌙 Pitch Dark Room" : "💡 Lights ON"}
                 </button>
               </div>
 
-              <div style={{ fontSize:10,fontWeight:800,color:T.textDim,marginBottom:4 }}>CATALYST (Reaction Accelerator):</div>
+              <div style={{ fontSize:11,fontWeight:800,color:T.textDim,marginBottom:4 }}>CATALYST (Reaction Accelerator):</div>
               <div style={{ display:"flex",gap:4 }}>
                 {[
                   ["blood", "🩸 Blood Iron (Fe³⁺)"],
@@ -7477,7 +7550,7 @@ function MegaFXStudioModal(props) {
                     <button
                       key={item[0]}
                       onClick={function(){ setLuminolCatalyst(item[0]); playBeep("tick"); }}
-                      style={{ flex:1,padding:"5px 2px",borderRadius:6,fontSize:9.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(0,229,255,.2)":T.isLight?"#eee":"#182030",border:"1px solid "+(on?"#00e5ff":T.borderSoft),color:on?"#00e5ff":T.textDim }}
+                      style={{ flex:1,padding:"5px 2px",borderRadius:6,fontSize:11,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(0,229,255,.2)":T.isLight?"#eee":"#182030",border:"1px solid "+(on?"#00e5ff":T.borderSoft),color:on?"#00e5ff":T.textDim }}
                     >
                       {item[1]}
                     </button>
@@ -7499,7 +7572,7 @@ function MegaFXStudioModal(props) {
             <button
               onClick={function(){
                 var shareMsg = "✨ LabCraft Luminol Blue Chemiluminescence! 🌌\n" +
-                  "Equation: C8H7N3O2 + H2O2 -> Cold Blue Light (425 nm)!\n" +
+                  "Equation: C8H7N3O2 + 2H2O2 + 2OH- -> C8H5NO4(2-) + N2 + 4H2O + Cold Blue Light (425 nm)!\n" +
                   "Forensics / CSI blood detection science experiment.\n\n" +
                   "Watch the neon blue glow in the dark! Try it free:\nhttps://play.google.com/store/apps/details?id=com.royals.labcraft";
                 shareToSocial(shareMsg, "Luminol Glow Experiment");
@@ -7516,7 +7589,7 @@ function MegaFXStudioModal(props) {
         {/* ═══ TAB 3: THERMITE ═══ */}
         {fxTab === "thermite" && (
           <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
-            <div style={{ height:180,background:"#080402",borderRadius:12,border:"1.5px solid #ff3d00",position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center" }}>
+            <div data-dark="1" style={{ height:180,background:"#080402",borderRadius:12,border:"1.5px solid #ff3d00",position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center" }}>
               {isThermiteIgnited && (
                 <div style={{ position:"absolute",inset:0,background:"radial-gradient(circle,#ffffff 0%,#ff3d00 40%,#ff9100 70%,transparent 100%)",opacity:0.85,animation:"pulse 0.2s infinite" }} />
               )}
@@ -7540,7 +7613,7 @@ function MegaFXStudioModal(props) {
         {/* ═══ TAB 4: ALKALI BOOM ═══ */}
         {fxTab === "alkali" && (
           <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
-            <div style={{ height:180,background:"radial-gradient(ellipse at bottom,#1a1329 0%,#090510 80%)",borderRadius:12,border:"1.5px solid #b388ff",position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center" }}>
+            <div data-dark="1" style={{ height:180,background:"radial-gradient(ellipse at bottom,#1a1329 0%,#090510 80%)",borderRadius:12,border:"1.5px solid #b388ff",position:"relative",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center" }}>
               {isAlkaliExploded && (
                 <div style={{ position:"absolute",inset:0,background:"radial-gradient(circle,#ea80fc 0%,#7c4dff 50%,transparent 80%)",opacity:0.8,animation:"pulse 0.3s infinite" }} />
               )}
@@ -7555,7 +7628,7 @@ function MegaFXStudioModal(props) {
               {[["na","Sodium (Yellow Fire)"],["k","Potassium (Lilac Fire) 💜"],["cs","Caesium (Violent Shockwave)"]].map(function(item){
                 var on = alkaliMetal === item[0];
                 return (
-                  <button key={item[0]} onClick={function(){ setAlkaliMetal(item[0]); playBeep("tick"); }} style={{ flex:1,padding:"6px 2px",borderRadius:6,fontSize:9.5,fontWeight:800,fontFamily:"inherit",cursor:"pointer",background:on?"rgba(179,136,255,.25)":T.surfaceAlt,border:"1px solid "+(on?"#b388ff":T.borderSoft),color:on?"#b388ff":T.textDim }}>
+                  <button key={item[0]} onClick={function(){ setAlkaliMetal(item[0]); playBeep("tick"); }} style={{ flex:1,padding:"6px 2px",borderRadius:6,fontSize:11,fontWeight:800,fontFamily:"inherit",cursor:"pointer",background:on?"rgba(179,136,255,.25)":T.surfaceAlt,border:"1px solid "+(on?"#b388ff":T.borderSoft),color:on?"#b388ff":T.textDim }}>
                     {item[1]}
                   </button>
                 );
@@ -8105,6 +8178,7 @@ function generateScientistShareText(data) {
 }
 
 function MadScientistIDModal(props) {
+  var showToast = props.showToast || function() {};
   var T = props.T || themeStyles("dark");
   var onClose = props.onClose;
   var unlockedReactions = props.unlockedReactions || [];
@@ -8126,8 +8200,7 @@ function MadScientistIDModal(props) {
   var reactionsCount = unlockedReactions.length;
   var chemleStreak = 0;
   try {
-    var cStats = JSON.parse(localStorage.getItem("labcraft_chemle_stats") || "{}");
-    chemleStreak = cStats.streak || 0;
+    chemleStreak = loadChemleStats().currentStreak || 0;
   } catch(e){}
 
   // Track explosions count
@@ -8233,13 +8306,8 @@ function MadScientistIDModal(props) {
     playBeep("shutter");
     if (!canvasRef.current) return;
     var dataUrl = canvasRef.current.toDataURL("image/png");
-    var a = document.createElement("a");
-    a.href = dataUrl;
-    a.download = "Scientist_ID_" + name.replace(/[^a-zA-Z0-9]/g, "_") + ".png";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    showToast("💾 ID Card Image Downloaded!");
+    var saved = saveImageToDevice(dataUrl, "Scientist_ID_" + name.replace(/[^a-zA-Z0-9]/g, "_") + ".png");
+    showToast(saved === "gallery" ? "💾 Saved to Gallery (LabCraft)" : saved ? "💾 ID Card Image Ready!" : "⚠️ Could not save the image");
     setTimeout(function() { maybeShowInterstitial(false); }, 600);
   };
 
@@ -8253,7 +8321,7 @@ function MadScientistIDModal(props) {
   };
 
   return (
-    <div style={{
+    <div data-dark="1" style={{
       position: "fixed", inset: 0, zIndex: 9999,
       background: "rgba(3, 5, 14, 0.94)",
       backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
@@ -8282,7 +8350,7 @@ function MadScientistIDModal(props) {
               <div style={{ fontSize: 14, fontWeight: 900, color: curTheme.primary, letterSpacing: 1 }}>
                 MAD SCIENTIST ID GENERATOR
               </div>
-              <div style={{ fontSize: 10, color: "rgba(255,255,255,0.6)" }}>
+              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)" }}>
                 Classified Laboratory Clearance • 3D Hologram Badge • WhatsApp Share
               </div>
             </div>
@@ -8349,8 +8417,8 @@ function MadScientistIDModal(props) {
                 {/* Badge Header & Chip */}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
                   <div>
-                    <div style={{ fontSize: 8, fontWeight: 900, color: curTheme.primary, letterSpacing: 0.8 }}>DEPARTMENT OF CLASSIFIED SCIENCE</div>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.6)" }}>CLEARANCE: LEVEL 5 ⚡</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: curTheme.primary, letterSpacing: 0.8 }}>DEPARTMENT OF CLASSIFIED SCIENCE</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)" }}>CLEARANCE: LEVEL 5 ⚡</div>
                   </div>
                   {/* Microchip Graphic */}
                   <div style={{
@@ -8372,33 +8440,33 @@ function MadScientistIDModal(props) {
                     fontSize: 38, position: "relative"
                   }}>
                     {curAvatar.emoji}
-                    <div style={{ position: "absolute", bottom: 2, fontSize: 6, color: "#00e676", fontWeight: 900 }}>ACTIVE</div>
+                    <div style={{ position: "absolute", bottom: 2, fontSize: 11, color: "#00e676", fontWeight: 900 }}>ACTIVE</div>
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.5)", fontFamily: "monospace" }}>{licenseId}</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)", fontFamily: "monospace" }}>{licenseId}</div>
                     <div style={{ fontSize: 13, fontWeight: 900, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name}</div>
-                    <div style={{ fontSize: 9, fontWeight: 800, color: curTheme.primary, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.7)", fontStyle: "italic", marginTop: 2 }}>"{curAvatar.quote}"</div>
+                    <div style={{ fontSize: 11, fontWeight: 800, color: curTheme.primary, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.7)", fontStyle: "italic", marginTop: 2 }}>"{curAvatar.quote}"</div>
                   </div>
                 </div>
 
                 {/* Stats Mini Grid */}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5, marginBottom: 8 }}>
                   <div style={{ background: "rgba(0,0,0,0.4)", padding: "4px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.5)" }}>🧪 REACTIONS</div>
-                    <div style={{ fontSize: 10, fontWeight: 900, color: curTheme.primary }}>{reactionsCount} / {RXN.length}</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>🧪 REACTIONS</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: curTheme.primary }}>{reactionsCount} / {RXN.length}</div>
                   </div>
                   <div style={{ background: "rgba(0,0,0,0.4)", padding: "4px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.5)" }}>💥 DETONATIONS</div>
-                    <div style={{ fontSize: 10, fontWeight: 900, color: "#ff5722" }}>{explosionsCount} BOOMS</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>💥 DETONATIONS</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: "#ff5722" }}>{explosionsCount} BOOMS</div>
                   </div>
                   <div style={{ background: "rgba(0,0,0,0.4)", padding: "4px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.5)" }}>🔥 CHEMLE STREAK</div>
-                    <div style={{ fontSize: 10, fontWeight: 900, color: "#ffd600" }}>{chemleStreak} DAYS</div>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>🔥 CHEMLE STREAK</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: "#ffd600" }}>{chemleStreak} DAYS</div>
                   </div>
                   <div style={{ background: "rgba(0,0,0,0.4)", padding: "4px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.1)" }}>
-                    <div style={{ fontSize: 7, color: "rgba(255,255,255,0.5)" }}>🏅 SCIENTIST RANK</div>
-                    <div style={{ fontSize: 10, fontWeight: 900, color: "#00e676" }}>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>🏅 SCIENTIST RANK</div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: "#00e676" }}>
                       {(function(){ var c = props.career || loadCareerState(); var r = getRankForXP(c.xp).current; return r.badge + " Lv" + r.level + " • " + c.xp + " XP"; })()}
                     </div>
                   </div>
@@ -8412,7 +8480,7 @@ function MadScientistIDModal(props) {
                   <div style={{
                     border: "1.5px solid " + (curTheme.stamp || "rgba(255,23,68,0.88)"),
                     color: curTheme.stamp || "#ff1744",
-                    borderRadius: 4, padding: "2px 5px", fontSize: 7, fontWeight: 900,
+                    borderRadius: 4, padding: "2px 5px", fontSize: 11, fontWeight: 900,
                     transform: "rotate(-7deg)"
                   }}>
                     VOLATILE SYNTHESIS 🧪
@@ -8548,7 +8616,7 @@ function MadScientistIDModal(props) {
                       }}
                     >
                       <span style={{ fontSize: 24 }}>{a.emoji}</span>
-                      <span style={{ fontSize: 8, color: isSel ? "#00e5ff" : "rgba(255,255,255,0.7)", fontWeight: 800 }}>{a.name.split(" ")[0]}</span>
+                      <span style={{ fontSize: 11, color: isSel ? "#00e5ff" : "rgba(255,255,255,0.7)", fontWeight: 800 }}>{a.name.split(" ")[0]}</span>
                     </button>
                   );
                 })}
@@ -8572,7 +8640,7 @@ function MadScientistIDModal(props) {
                         background: isSel ? (t.primary + "26") : "rgba(255,255,255,0.05)",
                         border: isSel ? ("1.5px solid " + t.primary) : "1px solid rgba(255,255,255,0.12)",
                         borderRadius: 8, cursor: "pointer", color: isSel ? t.primary : "#fff",
-                        fontSize: 9, fontWeight: 900, fontFamily: "inherit"
+                        fontSize: 11, fontWeight: 900, fontFamily: "inherit"
                       }}
                     >
                       {t.name}
@@ -8640,12 +8708,7 @@ function ChemleView(props) {
   var setGuesses = mode === "daily" ? setDailyGuesses : setPracticeGuesses;
 
   // Persistent Stats
-  var [stats, setStats] = useState(function() {
-    try {
-      var s = localStorage.getItem("labcraft_chemle_stats");
-      return s ? JSON.parse(s) : { played: 0, won: 0, currentStreak: 0, maxStreak: 0, dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 } };
-    } catch(e) { return { played: 0, won: 0, currentStreak: 0, maxStreak: 0, dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 } }; }
-  });
+  var [stats, setStats] = useState(loadChemleStats);
 
   useEffect(function() {
     if (mode === "daily") {
@@ -8704,18 +8767,18 @@ function ChemleView(props) {
       try { triggerConfettiBurst(); } catch(e){}
 
       if (mode === "daily") {
-        var streakNow = (stats.currentStreak || 0) + 1;
+        var streakNow = stats.lastWonDay === dayNumber - 1 ? (stats.currentStreak || 0) + 1 : 1;
         if (props.awardXP) {
           props.awardXP(60 + Math.min(90, streakNow * 15), "chemle_day:" + dayNumber, "Daily Chemle Solved!");
         }
         setStats(function(prev) {
           var nextWon = prev.won + 1;
           var nextPlayed = prev.played + 1;
-          var nextStreak = prev.currentStreak + 1;
+          var nextStreak = streakNow;
           var nextMax = Math.max(prev.maxStreak, nextStreak);
           var nextDist = { ...prev.dist };
           nextDist[next.length] = (nextDist[next.length] || 0) + 1;
-          return { played: nextPlayed, won: nextWon, currentStreak: nextStreak, maxStreak: nextMax, dist: nextDist };
+          return { played: nextPlayed, won: nextWon, currentStreak: nextStreak, maxStreak: nextMax, dist: nextDist, lastWonDay: dayNumber };
         });
       }
     } else if (lost) {
@@ -8776,9 +8839,9 @@ function ChemleView(props) {
           <div style={{ display:"flex",alignItems:"center",gap:6 }}>
             <span style={{ fontSize:22 }}>🧪</span>
             <span style={{ fontSize:18,fontWeight:900,color:"#00e676",letterSpacing:1.5 }}>CHEMLE</span>
-            <span style={{ fontSize:9,background:"linear-gradient(135deg,#00e676,#00b248)",color:"#000",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>DAILY</span>
+            <span style={{ fontSize:11,background:"linear-gradient(135deg,#00e676,#00b248)",color:"#000",padding:"1px 6px",borderRadius:10,fontWeight:900 }}>DAILY</span>
           </div>
-          <div style={{ fontSize:10,color:T.textDim,marginTop:1 }}>
+          <div style={{ fontSize:11,color:T.textDim,marginTop:1 }}>
             {mode === "daily" ? "Daily Mystery Element #" + dayNumber : "Practice Mode • Unlimited"}
           </div>
         </div>
@@ -8829,7 +8892,7 @@ function ChemleView(props) {
 
       {/* Comparison Grid Table */}
       <div style={{ background:T.surfaceAlt,borderRadius:12,padding:6,border:"1px solid "+T.headerBorder,marginBottom:10,overflowX:"auto" }}>
-        <div style={{ display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr 1fr 1fr 1.3fr",gap:4,minWidth:340,textAlign:"center",fontSize:9,fontWeight:900,color:T.textDim,letterSpacing:0.5,marginBottom:4,paddingBottom:4,borderBottom:"1px solid "+T.borderSoft }}>
+        <div style={{ display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr 1fr 1fr 1.3fr",gap:4,minWidth:340,textAlign:"center",fontSize:11,fontWeight:900,color:T.textDim,letterSpacing:0.5,marginBottom:4,paddingBottom:4,borderBottom:"1px solid "+T.borderSoft }}>
           <div>ELEMENT</div>
           <div>ATOMIC #</div>
           <div>PERIOD</div>
@@ -8871,12 +8934,12 @@ function ChemleView(props) {
           }
 
           return (
-            <div key={idx} style={{ display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr 1fr 1fr 1.3fr",gap:4,minWidth:340,textAlign:"center",marginBottom:4,fontSize:10,fontWeight:800 }}>
+            <div key={idx} style={{ display:"grid",gridTemplateColumns:"1.2fr 1fr 1fr 1fr 1fr 1.3fr",gap:4,minWidth:340,textAlign:"center",marginBottom:4,fontSize:11,fontWeight:800 }}>
               
               {/* 1. Element Card */}
               <div style={{ background:isMatchZ?"rgba(0,230,118,.25)":T.isLight?"#eee":"#181e2b",border:"1.5px solid "+(isMatchZ?"#00e676":T.borderSoft),borderRadius:6,padding:"4px 2px",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center" }}>
                 <span style={{ fontSize:11,fontWeight:900,color:isMatchZ?"#00e676":CC[g.cat]||T.text }}>{g.s}</span>
-                <span style={{ fontSize:8,color:T.textDim,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:50 }}>{g.name}</span>
+                <span style={{ fontSize:11,color:T.textDim,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:50 }}>{g.name}</span>
               </div>
 
               {/* 2. Atomic # */}
@@ -8898,12 +8961,12 @@ function ChemleView(props) {
               </div>
 
               {/* 5. Block */}
-              <div style={{ background:cellBg(isMatchBlock, false),border:"1.5px solid "+cellBorder(isMatchBlock, false),borderRadius:6,padding:"4px 2px",display:"flex",alignItems:"center",justifyContent:"center",color:cellColor(isMatchBlock, false),fontSize:9 }}>
+              <div style={{ background:cellBg(isMatchBlock, false),border:"1.5px solid "+cellBorder(isMatchBlock, false),borderRadius:6,padding:"4px 2px",display:"flex",alignItems:"center",justifyContent:"center",color:cellColor(isMatchBlock, false),fontSize:11 }}>
                 <span>{gBlock.replace("-block","")}</span>
               </div>
 
               {/* 6. Category */}
-              <div style={{ background:cellBg(isMatchCat, catClose),border:"1.5px solid "+cellBorder(isMatchCat, catClose),borderRadius:6,padding:"4px 2px",display:"flex",alignItems:"center",justifyContent:"center",color:cellColor(isMatchCat, catClose),fontSize:8,lineHeight:1.1 }}>
+              <div style={{ background:cellBg(isMatchCat, catClose),border:"1.5px solid "+cellBorder(isMatchCat, catClose),borderRadius:6,padding:"4px 2px",display:"flex",alignItems:"center",justifyContent:"center",color:cellColor(isMatchCat, catClose),fontSize:11,lineHeight:1.1 }}>
                 <span>{g.cat.replace("Transition","Trans.").replace("Post-Transition","Post-Tr.")}</span>
               </div>
 
@@ -8937,7 +9000,7 @@ function ChemleView(props) {
               style={{ flex:1,padding:"10px 12px",borderRadius:8,border:"1.5px solid "+(search?"#00e676":T.headerBorder),background:T.surfaceAlt,color:T.text,fontSize:13,fontFamily:"inherit",outline:"none" }}
             />
             {search && (
-              <button onClick={function(){setSearch("");}} style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:8,padding:"0 10px",color:T.textDim,cursor:"pointer" }}>✕</button>
+              <button aria-label="Close" onClick={function(){setSearch("");}} style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:8,padding:"0 10px",color:T.textDim,cursor:"pointer" }}>✕</button>
             )}
           </div>
 
@@ -8956,9 +9019,9 @@ function ChemleView(props) {
                     <div style={{ display:"flex",alignItems:"center",gap:8 }}>
                       <span style={{ fontSize:13,fontWeight:900,color:CC[el.cat]||"#00e676" }}>{el.s}</span>
                       <span style={{ fontSize:12,fontWeight:700,color:T.text }}>{el.name}</span>
-                      <span style={{ fontSize:10,color:T.textDim }}>#{el.n}</span>
+                      <span style={{ fontSize:11,color:T.textDim }}>#{el.n}</span>
                     </div>
-                    <span style={{ fontSize:9,background:T.surfaceAlt,padding:"2px 6px",borderRadius:4,color:T.textDim }}>
+                    <span style={{ fontSize:11,background:T.surfaceAlt,padding:"2px 6px",borderRadius:4,color:T.textDim }}>
                       {el.cat}
                     </span>
                   </div>
@@ -8970,7 +9033,7 @@ function ChemleView(props) {
           {/* Quick Element Pills for fast mobile testing */}
           {!search && guesses.length < 3 && (
             <div style={{ display:"flex",gap:4,marginTop:6,overflowX:"auto",paddingBottom:2 }}>
-              <span style={{ fontSize:9,color:T.textDim,alignSelf:"center",whiteSpace:"nowrap" }}>Quick:</span>
+              <span style={{ fontSize:11,color:T.textDim,alignSelf:"center",whiteSpace:"nowrap" }}>Quick:</span>
               {[1, 6, 8, 11, 20, 26, 29, 47, 79, 82].map(function(num) {
                 var el = EL.find(function(e){ return e.n === num; });
                 if (!el || guesses.some(function(g){ return g.n === num; })) return null;
@@ -8978,7 +9041,7 @@ function ChemleView(props) {
                   <button
                     key={num}
                     onClick={function(){ submitGuess(el); }}
-                    style={{ padding:"3px 7px",borderRadius:6,border:"1px solid "+T.borderSoft,background:T.surfaceAlt,color:T.text,fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap" }}
+                    style={{ padding:"3px 7px",borderRadius:6,border:"1px solid "+T.borderSoft,background:T.surfaceAlt,color:T.text,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap" }}
                   >
                     {el.s} (#{el.n})
                   </button>
@@ -8996,7 +9059,7 @@ function ChemleView(props) {
             <span>💡</span>
             <span>UNLOCKED CLUES (Periodic Hints)</span>
           </div>
-          <div style={{ fontSize:9,color:T.textDim }}>
+          <div style={{ fontSize:11,color:T.textDim }}>
             {guesses.length}/4 Unlocked
           </div>
         </div>
@@ -9048,11 +9111,11 @@ function ChemleView(props) {
           <div style={{ background:T.surfaceAlt,border:"2px solid "+(CC[target.cat]||"#00e676"),borderRadius:10,padding:10,maxWidth:260,margin:"0 auto 12px",display:"flex",alignItems:"center",gap:12,textAlign:"left" }}>
             <div style={{ width:48,height:48,borderRadius:8,background:(CC[target.cat]||"#00e676")+"22",border:"1.5px solid "+(CC[target.cat]||"#00e676"),display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center" }}>
               <span style={{ fontSize:18,fontWeight:900,color:CC[target.cat]||"#00e676" }}>{target.s}</span>
-              <span style={{ fontSize:9,color:T.textDim }}>#{target.n}</span>
+              <span style={{ fontSize:11,color:T.textDim }}>#{target.n}</span>
             </div>
             <div style={{ minWidth:0,flex:1 }}>
               <div style={{ fontSize:15,fontWeight:900,color:T.text }}>{target.name}</div>
-              <div style={{ fontSize:10,color:CC[target.cat] }}>{target.cat} • {target.m} u</div>
+              <div style={{ fontSize:11,color:CC[target.cat] }}>{target.cat} • {target.m} u</div>
             </div>
           </div>
 
@@ -9102,7 +9165,7 @@ function ChemleView(props) {
           <div onClick={function(e){e.stopPropagation();}} style={{ background:T.isLight?"#fff":"#0c101a",border:"2px solid #00e676",borderRadius:16,padding:16,maxWidth:380,width:"100%",maxHeight:"85vh",overflowY:"auto" }}>
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10 }}>
               <div style={{ fontSize:14,fontWeight:900,color:"#00e676",letterSpacing:1 }}>🧪 HOW TO PLAY CHEMLE</div>
-              <button onClick={function(){setShowRulesModal(false);}} style={{ background:T.surfaceAlt,border:"none",borderRadius:6,width:26,height:26,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
+              <button aria-label="Close" onClick={function(){setShowRulesModal(false);}} style={{ background:T.surfaceAlt,border:"none",borderRadius:6,width:26,height:26,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
             </div>
             <div style={{ fontSize:12,color:T.text,lineHeight:1.5,display:"flex",flexDirection:"column",gap:8 }}>
               <div>Guess the <strong>Mystery Element</strong> in 6 attempts! Every guess reveals property clues:</div>
@@ -9125,41 +9188,41 @@ function ChemleView(props) {
           <div onClick={function(e){e.stopPropagation();}} style={{ background:T.isLight?"#fff":"#0c101a",border:"2px solid #ffd700",borderRadius:16,padding:16,maxWidth:360,width:"100%" }}>
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12 }}>
               <div style={{ fontSize:14,fontWeight:900,color:"#ffd700",letterSpacing:1 }}>📊 CHEMLE STATISTICS</div>
-              <button onClick={function(){setShowStatsModal(false);}} style={{ background:T.surfaceAlt,border:"none",borderRadius:6,width:26,height:26,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
+              <button aria-label="Close" onClick={function(){setShowStatsModal(false);}} style={{ background:T.surfaceAlt,border:"none",borderRadius:6,width:26,height:26,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
             </div>
 
             {/* Quick Stat Tiles */}
             <div style={{ display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6,textAlign:"center",marginBottom:14 }}>
               <div style={{ background:T.surfaceAlt,borderRadius:8,padding:6 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:T.text }}>{stats.played}</div>
-                <div style={{ fontSize:9,color:T.textDim }}>Played</div>
+                <div style={{ fontSize:11,color:T.textDim }}>Played</div>
               </div>
               <div style={{ background:T.surfaceAlt,borderRadius:8,padding:6 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:"#00e676" }}>{stats.played > 0 ? Math.round((stats.won / stats.played) * 100) : 0}%</div>
-                <div style={{ fontSize:9,color:T.textDim }}>Win %</div>
+                <div style={{ fontSize:11,color:T.textDim }}>Win %</div>
               </div>
               <div style={{ background:T.surfaceAlt,borderRadius:8,padding:6 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:"#ffd700" }}>{stats.currentStreak}</div>
-                <div style={{ fontSize:9,color:T.textDim }}>Streak</div>
+                <div style={{ fontSize:11,color:T.textDim }}>Streak</div>
               </div>
               <div style={{ background:T.surfaceAlt,borderRadius:8,padding:6 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:"#ff4081" }}>{stats.maxStreak}</div>
-                <div style={{ fontSize:9,color:T.textDim }}>Max</div>
+                <div style={{ fontSize:11,color:T.textDim }}>Max</div>
               </div>
             </div>
 
             {/* Guess Distribution */}
             <div style={{ marginBottom:14 }}>
-              <div style={{ fontSize:10,fontWeight:800,color:T.textDim,marginBottom:6 }}>GUESS DISTRIBUTION:</div>
+              <div style={{ fontSize:11,fontWeight:800,color:T.textDim,marginBottom:6 }}>GUESS DISTRIBUTION:</div>
               {[1, 2, 3, 4, 5, 6].map(function(num) {
                 var count = stats.dist[num] || 0;
                 var maxCount = Math.max(1, Math.max.apply(null, Object.values(stats.dist)));
                 var pct = Math.round((count / maxCount) * 100);
                 return (
-                  <div key={num} style={{ display:"flex",alignItems:"center",gap:6,marginBottom:3,fontSize:10 }}>
+                  <div key={num} style={{ display:"flex",alignItems:"center",gap:6,marginBottom:3,fontSize:11 }}>
                     <span style={{ width:12,color:T.textDim,fontWeight:800 }}>{num}</span>
                     <div style={{ flex:1,height:14,background:T.surfaceAlt,borderRadius:4,overflow:"hidden" }}>
-                      <div style={{ height:"100%",width:Math.max(8, pct)+"%",background:count>0?"linear-gradient(90deg,#00e676,#00b248)":"#333",borderRadius:4,display:"flex",alignItems:"center",justifyContent:"flex-end",paddingRight:4,color:"#000",fontWeight:900,fontSize:9 }}>
+                      <div style={{ height:"100%",width:Math.max(8, pct)+"%",background:count>0?"linear-gradient(90deg,#00e676,#00b248)":"#333",borderRadius:4,display:"flex",alignItems:"center",justifyContent:"flex-end",paddingRight:4,color:"#000",fontWeight:900,fontSize:11 }}>
                         {count > 0 ? count : ""}
                       </div>
                     </div>
@@ -9199,16 +9262,7 @@ function shareReaction(rxn) {
     "💡 Fact: " + rxn.fact + "\n\n" +
     "Play Lab Craft: Chemical Laboratory Game!";
 
-  if (navigator.share) {
-    navigator.share({
-      title: "Lab Craft: " + rxn.name,
-      text: text
-    }).catch(function(){});
-  } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).then(function() {
-      alert("Copied discovery to clipboard! Share it with friends.");
-    }).catch(function(){});
-  }
+  shareToSocial(text, "Lab Craft: " + rxn.name);
 }
 
 /* ═══ REACTION DETAIL INSPECTOR MODAL ═══ */
@@ -9226,14 +9280,14 @@ function ReactionModal(props) {
             <div style={{ width:36,height:36,borderRadius:"50%",background:"linear-gradient(135deg,#00e676,#00c853)",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,color:"#000",fontSize:15 }}>{rxn.score}</div>
             <div>
               <h2 style={{ fontSize:15,fontWeight:800,margin:0,color:T.text }}>{rxn.name}</h2>
-              <span style={{ fontSize:10,color:rxn.color,fontWeight:700 }}>{rxn.type.replace("_"," ").toUpperCase()}</span>
+              <span style={{ fontSize:11,color:rxn.color,fontWeight:700 }}>{rxn.type.replace("_"," ").toUpperCase()}</span>
             </div>
           </div>
           <button onClick={onClose} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:17,cursor:"pointer" }}>X</button>
         </div>
 
         <div style={{ background:"rgba(0,230,118,.05)",border:"1px solid rgba(0,230,118,.15)",borderRadius:8,padding:8,marginBottom:8 }}>
-          <div style={{ fontSize:9,color:"#00e676",fontWeight:700 }}>EQUATION</div>
+          <div style={{ fontSize:11,color:"#00e676",fontWeight:700 }}>EQUATION</div>
           <div style={{ fontSize:13,color:T.isLight?"#2e7d32":"#a5d6a7",marginTop:2 }}>{rxn.eq}</div>
         </div>
 
@@ -9242,7 +9296,7 @@ function ReactionModal(props) {
           if (!prods.length) return null;
           return (
             <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:8,padding:8,marginBottom:8 }}>
-              <div style={{ fontSize:9,color:"#40c4ff",fontWeight:700,marginBottom:4 }}>MOLECULAR STRUCTURE</div>
+              <div style={{ fontSize:11,color:"#40c4ff",fontWeight:700,marginBottom:4 }}>MOLECULAR STRUCTURE</div>
               <div style={{ display:"flex",justifyContent:"center",gap:12,flexWrap:"wrap" }}>
                 {prods.slice(0,3).map(function(p,i) { return <MoleculeView key={i} molKey={p} T={T}/>; })}
               </div>
@@ -9253,11 +9307,11 @@ function ReactionModal(props) {
         <div style={{ display:"flex",gap:4,marginBottom:8 }}>
           <div style={{ flex:1,background:T.surfaceAlt,borderRadius:6,padding:6,textAlign:"center" }}>
             <div style={{ fontSize:14 }}>{rxn.temp==="exo"?"🔥":rxn.temp==="endo"?"❄️":"--"}</div>
-            <div style={{ fontSize:9,fontWeight:700,color:rxn.temp==="exo"?"#ff6a00":rxn.temp==="endo"?"#00bcd4":T.textMute }}>{rxn.temp==="exo"?"EXOTHERMIC":rxn.temp==="endo"?"ENDOTHERMIC":"NEUTRAL"}</div>
+            <div style={{ fontSize:11,fontWeight:700,color:rxn.temp==="exo"?"#ff6a00":rxn.temp==="endo"?"#00bcd4":T.textMute }}>{rxn.temp==="exo"?"EXOTHERMIC":rxn.temp==="endo"?"ENDOTHERMIC":"NEUTRAL"}</div>
           </div>
           <div style={{ flex:1,background:T.surfaceAlt,borderRadius:6,padding:6,textAlign:"center" }}>
             <div style={{ fontSize:12,color:scol(rxn.speed),fontWeight:700 }}>{sdots(rxn.speed)}</div>
-            <div style={{ fontSize:9,fontWeight:700,color:scol(rxn.speed),marginTop:1 }}>{rxn.speed.toUpperCase()}</div>
+            <div style={{ fontSize:11,fontWeight:700,color:scol(rxn.speed),marginTop:1 }}>{rxn.speed.toUpperCase()}</div>
           </div>
         </div>
 
@@ -9271,18 +9325,18 @@ function ReactionModal(props) {
         )}
 
         <div style={{ marginBottom:8 }}>
-          <div style={{ fontSize:10,fontWeight:700,color:"#90caf9" }}>WHAT HAPPENED?</div>
+          <div style={{ fontSize:11,fontWeight:700,color:"#90caf9" }}>WHAT HAPPENED?</div>
           <p style={{ fontSize:12,color:T.text,lineHeight:1.4,marginTop:2 }}>{rxn.explain}</p>
         </div>
 
         <div style={{ background:"rgba(255,215,0,.05)",border:"1px solid rgba(255,215,0,.15)",borderRadius:6,padding:7,marginBottom:8 }}>
-          <div style={{ fontSize:9,color:"#ffd700",fontWeight:700 }}>FUN FACT</div>
+          <div style={{ fontSize:11,color:"#ffd700",fontWeight:700 }}>FUN FACT</div>
           <p style={{ fontSize:11,color:T.text,lineHeight:1.4,margin:"2px 0 0" }}>{rxn.fact}</p>
         </div>
 
         {rxn.safety && (
           <div style={{ background:"rgba(255,183,77,.05)",border:"1px solid rgba(255,183,77,.15)",borderRadius:6,padding:7,marginBottom:8 }}>
-            <div style={{ fontSize:9,color:"#ffb74d",fontWeight:700 }}>SAFETY PRECAUTION</div>
+            <div style={{ fontSize:11,color:"#ffb74d",fontWeight:700 }}>SAFETY PRECAUTION</div>
             <p style={{ fontSize:11,color:T.text,lineHeight:1.3,margin:"2px 0 0" }}>{rxn.safety}</p>
           </div>
         )}
@@ -9322,28 +9376,28 @@ function DailySpotlightBanner(props) {
           <span style={{ fontSize:14 }}>✨</span>
           <span style={{ fontSize:11,fontWeight:900,letterSpacing:1,color:"#00e676" }}>DAILY SPOTLIGHT • {spotlight.dateStr.toUpperCase()}</span>
         </div>
-        <span style={{ fontSize:9,padding:"2px 6px",borderRadius:10,background:T.surfaceAlt,color:T.textDim,border:"1px solid "+T.borderSoft,fontWeight:700 }}>24H RESET</span>
+        <span style={{ fontSize:11,padding:"2px 6px",borderRadius:10,background:T.surfaceAlt,color:T.textDim,border:"1px solid "+T.borderSoft,fontWeight:700 }}>24H RESET</span>
       </div>
 
       <div style={{ display:"flex",gap:8,alignItems:"stretch" }}>
         {/* Element of the Day */}
         <div onClick={function(){setShowElModal(true)}} style={{ flex:1.1,background:T.surfaceAlt,borderRadius:8,padding:"8px 10px",border:"1px solid "+(CC[el.cat]||"#444")+"55",cursor:"pointer",display:"flex",alignItems:"center",gap:8 }}>
           <div style={{ width:36,height:36,borderRadius:8,background:(CC[el.cat]||"#444")+"25",border:"1.5px solid "+(CC[el.cat]||"#444"),display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
-            <span style={{ fontSize:8,opacity:0.7,color:CC[el.cat],lineHeight:1 }}>{el.n}</span>
+            <span style={{ fontSize:11,opacity:0.7,color:CC[el.cat],lineHeight:1 }}>{el.n}</span>
             <span style={{ fontSize:13,fontWeight:900,color:CC[el.cat],lineHeight:1 }}>{el.s}</span>
           </div>
           <div style={{ minWidth:0,flex:1 }}>
-            <div style={{ fontSize:9,color:T.textDim,fontWeight:700 }}>TODAY'S ELEMENT</div>
+            <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>TODAY'S ELEMENT</div>
             <div style={{ fontSize:12,fontWeight:800,color:T.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>{el.name}</div>
-            <div style={{ fontSize:9,color:CC[el.cat],fontWeight:700 }}>View Bohr Atom ⚛️</div>
+            <div style={{ fontSize:11,color:CC[el.cat],fontWeight:700 }}>View Bohr Atom ⚛️</div>
           </div>
         </div>
 
         {/* Daily Quest */}
         <div style={{ flex:1.1,background:T.surfaceAlt,borderRadius:8,padding:"8px 10px",border:"1px solid "+(isQuestDone?"rgba(0,230,118,.4)":"rgba(255,215,0,.3)"),display:"flex",flexDirection:"column",justifyContent:"center" }}>
           <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:2 }}>
-            <span style={{ fontSize:9,color:isQuestDone?"#00e676":"#ffd700",fontWeight:800 }}>🎯 DAILY QUEST</span>
-            {isQuestDone && <span style={{ fontSize:8,color:"#00e676",fontWeight:900 }}>DONE ✓</span>}
+            <span style={{ fontSize:11,color:isQuestDone?"#00e676":"#ffd700",fontWeight:800 }}>🎯 DAILY QUEST</span>
+            {isQuestDone && <span style={{ fontSize:11,color:"#00e676",fontWeight:900 }}>DONE ✓</span>}
           </div>
           <div style={{ fontSize:11,fontWeight:700,color:T.text,lineHeight:1.3,overflow:"hidden",textOverflow:"ellipsis",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical" }}>
             {q.text}
@@ -9361,19 +9415,19 @@ function DailySpotlightBanner(props) {
                 <h3 style={{ fontSize:16,fontWeight:600,margin:0,color:T.text }}>{el.name}</h3>
                 <div style={{ fontSize:11,padding:"2px 7px",borderRadius:4,display:"inline-block",marginTop:4,background:(CC[el.cat]||"#666")+"22",color:CC[el.cat],border:"1px solid "+(CC[el.cat]||"#666")+"44" }}>{el.cat}</div>
               </div>
-              <button onClick={function(){setShowElModal(false)}} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:17,cursor:"pointer" }}>✕</button>
+              <button aria-label="Close" onClick={function(){setShowElModal(false)}} style={{ background:T.surfaceAlt,border:"none",borderRadius:8,width:28,height:28,color:T.textDim,fontSize:17,cursor:"pointer" }}>✕</button>
             </div>
             <BohrAtomView element={el} T={T} />
             <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:5,marginBottom:10 }}>
               {[["Mass",el.m+" u"],["Config",el.config],["Density",el.d+" g/cm³"],["MP",el.mp!=null&&el.mp!==-1?el.mp+"°C":"?"]].map(function(pair,i) {
                 return <div key={i} style={{ background:T.surfaceAlt,borderRadius:5,padding:"5px 7px" }}>
-                  <div style={{ fontSize:9,color:T.textDim,fontWeight:700 }}>{pair[0]}</div>
+                  <div style={{ fontSize:11,color:T.textDim,fontWeight:700 }}>{pair[0]}</div>
                   <div style={{ fontSize:13,color:T.text,fontWeight:600 }}>{pair[1]}</div>
                 </div>;
               })}
             </div>
             <div style={{ background: T.isLight ? "rgba(245,158,11,.1)" : "rgba(255,215,0,.06)", border:"1px solid " + (T.isLight ? "rgba(217,119,6,.3)" : "rgba(255,215,0,.18)"), borderRadius:7, padding:8 }}>
-              <div style={{ fontSize:10, color: T.isLight ? "#92400e" : "#ffd700", fontWeight:700, marginBottom:2 }}>FUN FACT</div>
+              <div style={{ fontSize:11, color: T.isLight ? "#92400e" : "#ffd700", fontWeight:700, marginBottom:2 }}>FUN FACT</div>
               <p style={{ fontSize:13,color:T.text,lineHeight:1.5,margin:0 }}>{el.fact}</p>
             </div>
           </div>
@@ -9441,7 +9495,7 @@ function HazardDebriefOverlay(props) {
       <div onClick={props.onClose} style={{ position:"fixed",inset:0,zIndex:9990,background:"rgba(10,4,8,0.78)",backdropFilter:"blur(6px)",display:"flex",alignItems:"center",justifyContent:"center",padding:16 }}>
         <div onClick={function(e){e.stopPropagation();}} style={{ width:"100%",maxWidth:370,borderRadius:18,padding:18,background:T.isLight?"#fff5f5":"#14090d",border:"2px solid "+(hazard.ppeOn?"#f59e0b":"#ef4444"),boxShadow:"0 12px 40px rgba(239,68,68,0.35)" }}>
           <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10 }}>
-            <span style={{ padding:"3px 9px",borderRadius:99,background:hazard.ppeOn?"rgba(245,158,11,0.2)":"rgba(239,68,68,0.2)",border:"1px solid "+(hazard.ppeOn?"#f59e0b":"#ef4444"),color:hazard.ppeOn?"#fbbf24":"#f87171",fontSize:10,fontWeight:900 }}>
+            <span style={{ padding:"3px 9px",borderRadius:99,background:hazard.ppeOn?"rgba(245,158,11,0.2)":"rgba(239,68,68,0.2)",border:"1px solid "+(hazard.ppeOn?"#f59e0b":"#ef4444"),color:hazard.ppeOn?"#fbbf24":"#f87171",fontSize:11,fontWeight:900 }}>
               {hazard.ppeOn ? "🥽 PPE SHIELD ABSORBED BLAST" : "⚠️ LAB SAFETY INCIDENT"}
             </span>
             <span style={{ fontSize:11,fontWeight:800,color:T.textDim }}>💥 #{hazard.explosionCount}</span>
@@ -9475,19 +9529,19 @@ function ActiveMissionHUD(props) {
     <div style={{ margin:"6px 12px 6px",padding:"8px 11px",borderRadius:12,background:T.isLight?"rgba(255,248,231,0.96)":"rgba(15,23,42,0.94)",border:"1.5px solid rgba(250,204,21,0.6)",boxShadow:"0 4px 18px rgba(0,0,0,0.28)",display:"flex",alignItems:"center",justifyContent:"space-between",gap:8 }}>
       <div style={{ minWidth:0,flex:1 }}>
         <div style={{ display:"flex",alignItems:"center",gap:6,marginBottom:2 }}>
-          <span style={{ fontSize:9,fontWeight:900,padding:"1px 6px",borderRadius:4,background:"rgba(250,204,21,0.2)",color:"#eab308" }}>{m.code}</span>
+          <span style={{ fontSize:11,fontWeight:900,padding:"1px 6px",borderRadius:4,background:"rgba(250,204,21,0.2)",color:"#eab308" }}>{m.code}</span>
           <span style={{ fontSize:12,fontWeight:900,color:T.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>{m.title}</span>
         </div>
-        <div style={{ fontSize:10,color:T.textDim }}>
+        <div style={{ fontSize:11,color:T.textDim }}>
           <span>[ ] {m.desc}</span>
         </div>
-        <div style={{ display:"flex",gap:8,marginTop:3,fontSize:9.5,fontWeight:800 }}>
+        <div style={{ display:"flex",gap:8,marginTop:3,fontSize:11,fontWeight:800 }}>
           <span style={{ color:(ppeOk && heatOk)?"#00e676":"#fb923c" }}>
             {(ppeOk && heatOk) ? "✓ Constraint: " : "⚠ "} {m.constraintText}
           </span>
         </div>
       </div>
-      <button onClick={props.onExit} title="Exit Mission" style={{ width:24,height:24,borderRadius:"50%",border:"1px solid "+T.borderSoft,background:T.surfaceAlt,color:T.textDim,fontSize:12,fontWeight:900,cursor:"pointer",flexShrink:0 }}>✕</button>
+      <button aria-label="Close" onClick={props.onExit} title="Exit Mission" style={{ width:24,height:24,borderRadius:"50%",border:"1px solid "+T.borderSoft,background:T.surfaceAlt,color:T.textDim,fontSize:12,fontWeight:900,cursor:"pointer",flexShrink:0 }}>✕</button>
     </div>
   );
 }
@@ -9674,15 +9728,15 @@ function DiscoveryCodexView(props) {
                 <div style={{ minWidth:0,flex:1 }}>
                   <div style={{ display:"flex",alignItems:"center",gap:6,flexWrap:"wrap" }}>
                     <span style={{ fontSize:13,fontWeight:900,color:T.text }}>{entry.name}</span>
-                    <span style={{ fontSize:9,fontWeight:900,padding:"1px 6px",borderRadius:4,background:entry.isReal?"rgba(0,229,255,0.15)":"rgba(0,230,118,0.15)",color:entry.isReal?"#00e5ff":"#00e676" }}>
+                    <span style={{ fontSize:11,fontWeight:900,padding:"1px 6px",borderRadius:4,background:entry.isReal?"rgba(0,229,255,0.15)":"rgba(0,230,118,0.15)",color:entry.isReal?"#00e5ff":"#00e676" }}>
                       {entry.isReal ? "3D REAL LAB" : "2D LAB"}
                     </span>
-                    <span style={{ fontSize:9,fontWeight:900,padding:"1px 6px",borderRadius:4,background:entry.safetyInfo.color+"22",color:entry.safetyInfo.color }}>
+                    <span style={{ fontSize:11,fontWeight:900,padding:"1px 6px",borderRadius:4,background:entry.safetyInfo.color+"22",color:entry.safetyInfo.color }}>
                       {entry.safetyInfo.label}
                     </span>
                   </div>
                   <div className="font-mono" style={{ fontSize:11,color:T.isLight?"#0369a1":"#7dd3fc",marginTop:3,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>{entry.eq}</div>
-                  <div style={{ fontSize:10.5,color:T.textDim,marginTop:2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>{entry.fact}</div>
+                  <div style={{ fontSize:11,color:T.textDim,marginTop:2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>{entry.fact}</div>
                 </div>
                 <span style={{ fontSize:14,color:T.textDim }}>›</span>
               </div>
@@ -9695,7 +9749,7 @@ function DiscoveryCodexView(props) {
                 <div style={{ display:"flex",alignItems:"center",gap:6 }}>
                   <span style={{ fontSize:13 }}>🔒</span>
                   <span style={{ fontSize:12,fontWeight:800,color:T.textDim }}>Mystery {entry.isReal ? "3D Experiment" : "Reaction"}</span>
-                  <span className="font-mono" style={{ fontSize:10,color:T.textMute,filter:"blur(2.5px)",userSelect:"none" }}>A + B → ???</span>
+                  <span className="font-mono" style={{ fontSize:11,color:T.textMute,filter:"blur(2.5px)",userSelect:"none" }}>A + B → ???</span>
                 </div>
                 <div style={{ fontSize:11,color:T.textDim,marginTop:4,lineHeight:1.35 }}>
                   💡 <strong>Hint:</strong> {getCodexHint(entry)}
@@ -9703,7 +9757,7 @@ function DiscoveryCodexView(props) {
               </div>
               <button
                 onClick={function(){ props.onTestInLab(entry.isReal ? "reallab" : "lab"); playBeep("tick"); }}
-                style={{ flexShrink:0,padding:"6px 10px",borderRadius:8,border:"1px solid rgba(0,229,255,0.45)",background:"rgba(0,229,255,0.14)",color:"#00e5ff",fontSize:10.5,fontWeight:900,cursor:"pointer",fontFamily:"inherit" }}
+                style={{ flexShrink:0,padding:"6px 10px",borderRadius:8,border:"1px solid rgba(0,229,255,0.45)",background:"rgba(0,229,255,0.14)",color:"#00e5ff",fontSize:11,fontWeight:900,cursor:"pointer",fontFamily:"inherit" }}
               >
                 🧪 Test in Lab
               </button>
@@ -9735,16 +9789,16 @@ function DiscoveryCodexView(props) {
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:10 }}>
               <div>
                 <div style={{ display:"flex",alignItems:"center",gap:6,marginBottom:4 }}>
-                  <span style={{ fontSize:9,fontWeight:900,padding:"2px 7px",borderRadius:4,background:selectedEntry.safetyInfo.color+"22",color:selectedEntry.safetyInfo.color }}>{selectedEntry.safetyInfo.label}</span>
-                  <span style={{ fontSize:9,fontWeight:900,padding:"2px 7px",borderRadius:4,background:"rgba(0,229,255,0.15)",color:"#00e5ff" }}>{selectedEntry.isReal ? "3D REAL LAB" : "2D LAB"}</span>
+                  <span style={{ fontSize:11,fontWeight:900,padding:"2px 7px",borderRadius:4,background:selectedEntry.safetyInfo.color+"22",color:selectedEntry.safetyInfo.color }}>{selectedEntry.safetyInfo.label}</span>
+                  <span style={{ fontSize:11,fontWeight:900,padding:"2px 7px",borderRadius:4,background:"rgba(0,229,255,0.15)",color:"#00e5ff" }}>{selectedEntry.isReal ? "3D REAL LAB" : "2D LAB"}</span>
                 </div>
                 <h3 style={{ fontSize:17,fontWeight:900,color:T.text,margin:0 }}>{selectedEntry.name}</h3>
               </div>
-              <button onClick={function(){ setSelectedEntry(null); }} style={{ width:28,height:28,borderRadius:"50%",border:"none",background:T.surfaceAlt,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
+              <button aria-label="Close" onClick={function(){ setSelectedEntry(null); }} style={{ width:28,height:28,borderRadius:"50%",border:"none",background:T.surfaceAlt,color:T.textDim,fontSize:14,cursor:"pointer" }}>✕</button>
             </div>
 
             <div style={{ padding:10,borderRadius:10,background:"rgba(0,230,118,0.06)",border:"1px solid rgba(0,230,118,0.2)",marginBottom:10 }}>
-              <div style={{ fontSize:9,fontWeight:800,color:"#00e676",marginBottom:2 }}>BALANCED EQUATION</div>
+              <div style={{ fontSize:11,fontWeight:800,color:"#00e676",marginBottom:2 }}>BALANCED EQUATION</div>
               <div className="font-mono" style={{ fontSize:12.5,fontWeight:700,color:T.text,wordBreak:"break-word" }}>{selectedEntry.eq}</div>
             </div>
 
@@ -9753,7 +9807,7 @@ function DiscoveryCodexView(props) {
               if (!prods.length) return null;
               return (
                 <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:10,padding:8,marginBottom:10 }}>
-                  <div style={{ fontSize:9,color:"#40c4ff",fontWeight:800,marginBottom:4 }}>MOLECULAR PREVIEW</div>
+                  <div style={{ fontSize:11,color:"#40c4ff",fontWeight:800,marginBottom:4 }}>MOLECULAR PREVIEW</div>
                   <div style={{ display:"flex",justifyContent:"center",gap:12,flexWrap:"wrap" }}>
                     {prods.slice(0,3).map(function(p,i){ return <MoleculeView key={i} molKey={p} T={T}/>; })}
                   </div>
@@ -9762,12 +9816,12 @@ function DiscoveryCodexView(props) {
             })()}
 
             <div style={{ marginBottom:10 }}>
-              <div style={{ fontSize:10,fontWeight:900,color:"#38bdf8",marginBottom:2 }}>WHY IT HAPPENED</div>
+              <div style={{ fontSize:11,fontWeight:900,color:"#38bdf8",marginBottom:2 }}>WHY IT HAPPENED</div>
               <p style={{ fontSize:12,color:T.text,lineHeight:1.5,margin:0 }}>{selectedEntry.explain}</p>
             </div>
 
             <div style={{ padding:10,borderRadius:10,background:"rgba(255,215,0,0.06)",border:"1px solid rgba(255,215,0,0.18)",marginBottom:12 }}>
-              <div style={{ fontSize:10,fontWeight:900,color:"#eab308",marginBottom:2 }}>REAL-WORLD APPLICATION</div>
+              <div style={{ fontSize:11,fontWeight:900,color:"#eab308",marginBottom:2 }}>REAL-WORLD APPLICATION</div>
               <p style={{ fontSize:12,color:T.text,lineHeight:1.45,margin:0 }}>{selectedEntry.fact}</p>
             </div>
 
@@ -9812,7 +9866,7 @@ function CampaignCaseFilesView(props) {
               {rankInfo.current.badge}
             </div>
             <div>
-              <div style={{ fontSize:10,fontWeight:900,color:rankInfo.current.color,letterSpacing:0.6 }}>LV {rankInfo.current.level} • {rankInfo.current.title.toUpperCase()}</div>
+              <div style={{ fontSize:11,fontWeight:900,color:rankInfo.current.color,letterSpacing:0.6 }}>LV {rankInfo.current.level} • {rankInfo.current.title.toUpperCase()}</div>
               <div style={{ fontSize:15,fontWeight:900,color:T.text }}>Lab Case Files ({completedCount}/{allMissions.length})</div>
               <div style={{ fontSize:11,color:T.textDim }}>⭐ {totalStars} / {maxStars} Career Stars • {career.xp} XP</div>
             </div>
@@ -9833,7 +9887,7 @@ function CampaignCaseFilesView(props) {
         <div style={{ height:6,borderRadius:3,background:"rgba(148,163,184,0.18)",overflow:"hidden" }}>
           <div style={{ height:"100%",width:rankInfo.progress+"%",background:"linear-gradient(90deg,"+rankInfo.current.color+",#00e676)" }} />
         </div>
-        <div style={{ fontSize:10,color:T.textDim,marginTop:4,display:"flex",justifyContent:"space-between" }}>
+        <div style={{ fontSize:11,color:T.textDim,marginTop:4,display:"flex",justifyContent:"space-between" }}>
           <span>{rankInfo.next ? (rankInfo.xpToNext + " XP to " + rankInfo.next.title) : "MAX RANK ACHIEVED!"}</span>
           <span>{Math.round(rankInfo.progress)}%</span>
         </div>
@@ -9846,9 +9900,9 @@ function CampaignCaseFilesView(props) {
             <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6,padding:"0 2px" }}>
               <div>
                 <div style={{ fontSize:13,fontWeight:900,color:ch.color }}>{ch.title}</div>
-                <div style={{ fontSize:10.5,color:T.textDim }}>{ch.subtitle}</div>
+                <div style={{ fontSize:11,color:T.textDim }}>{ch.subtitle}</div>
               </div>
-              <span style={{ fontSize:10,fontWeight:900,padding:"3px 8px",borderRadius:99,background:ch.color+"22",color:ch.color }}>
+              <span style={{ fontSize:11,fontWeight:900,padding:"3px 8px",borderRadius:99,background:ch.color+"22",color:ch.color }}>
                 {chDone}/{ch.missions.length}
               </span>
             </div>
@@ -9861,12 +9915,12 @@ function CampaignCaseFilesView(props) {
                   <div key={m.id} style={{ padding:"10px 12px",borderRadius:12,background:stars>0?(T.isLight?"rgba(0,230,118,0.08)":"rgba(0,230,118,0.06)"):T.surfaceAlt,border:"1px solid "+(stars>0?"rgba(0,230,118,0.35)":T.borderSoft),display:"flex",alignItems:"center",justifyContent:"space-between",gap:10 }}>
                     <div style={{ minWidth:0,flex:1 }}>
                       <div style={{ display:"flex",alignItems:"center",gap:6,marginBottom:2 }}>
-                        <span style={{ fontSize:9,fontWeight:900,padding:"1px 5px",borderRadius:4,background:ch.color+"22",color:ch.color }}>{m.code}</span>
+                        <span style={{ fontSize:11,fontWeight:900,padding:"1px 5px",borderRadius:4,whiteSpace:"nowrap",flexShrink:0,background:ch.color+"22",color:ch.color }}>{m.code}</span>
                         <span style={{ fontSize:12.5,fontWeight:900,color:T.text }}>{m.title}</span>
                       </div>
                       <div style={{ fontSize:11,color:T.textDim,lineHeight:1.35,marginBottom:4 }}>{m.desc}</div>
                       <div style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap" }}>
-                        <span style={{ fontSize:10,color:"#fbbf24",fontWeight:700 }}>⚡ {m.constraintText}</span>
+                        <span style={{ fontSize:11,color:"#fbbf24",fontWeight:700 }}>⚡ {m.constraintText}</span>
                         <span style={{ fontSize:11,letterSpacing:1 }}>
                           {[1,2,3].map(function(s){ return <span key={s} style={{ opacity:stars>=s?1:0.25 }}>⭐</span>; })}
                         </span>
@@ -9939,7 +9993,7 @@ function LabCraftFXCanvas(props) {
       cctx.drawImage(puffCanvas, 0, 0);
       cctx.globalCompositeOperation = "source-atop";
       cctx.fillStyle = hex;
-      cctx.globalAlpha = 0.32;
+      cctx.globalAlpha = 0.72;
       cctx.fillRect(0, 0, 96, 96);
       cctx.globalAlpha = 1;
       cctx.globalCompositeOperation = "source-over";
@@ -9947,36 +10001,37 @@ function LabCraftFXCanvas(props) {
       return c;
     }
 
-    var foamSpriteCache = new Map();
-    function getFoamSprite(glowHex) {
-      var key = glowHex || "#38bdf8";
-      var cached = foamSpriteCache.get(key);
-      if (cached) return cached;
-      if (foamSpriteCache.size >= 12) foamSpriteCache.clear();
-      var c = document.createElement("canvas");
-      c.width = 64; c.height = 64;
-      var fctx = c.getContext("2d");
-      // Soft outer glow halo (replaces shadowBlur)
-      var halo = fctx.createRadialGradient(32, 32, 10, 32, 32, 31);
-      halo.addColorStop(0, key);
-      halo.addColorStop(0.65, key + "44");
-      halo.addColorStop(1, "rgba(0,0,0,0)");
-      fctx.fillStyle = halo;
-      fctx.beginPath();
-      fctx.arc(32, 32, 31, 0, Math.PI * 2);
-      fctx.fill();
-      // Crisp iridescent bubble body
-      var fg = fctx.createRadialGradient(26, 26, 2, 32, 32, 20);
-      fg.addColorStop(0, "#ffffff");
-      fg.addColorStop(0.55, "#fed7aa");
-      fg.addColorStop(1, key);
-      fctx.fillStyle = fg;
-      fctx.beginPath();
-      fctx.arc(32, 32, 20, 0, Math.PI * 2);
-      fctx.fill();
-      foamSpriteCache.set(key, c);
+    // Soap-like bubble: clear middle, bright rim and one highlight
+    var foamSprite = document.createElement("canvas");
+    foamSprite.width = 64; foamSprite.height = 64;
+    (function() {
+      var c = foamSprite.getContext("2d");
+      var g = c.createRadialGradient(32, 32, 8, 32, 32, 29);
+      g.addColorStop(0, "rgba(255,255,255,0.10)");
+      g.addColorStop(0.75, "rgba(255,255,255,0.28)");
+      g.addColorStop(0.95, "rgba(255,255,255,0.85)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      c.fillStyle = g; c.beginPath(); c.arc(32, 32, 30, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "rgba(255,255,255,0.9)"; c.beginPath(); c.ellipse(23, 21, 6, 4, -0.7, 0, Math.PI * 2); c.fill();
+    })();
+
+    function bakeFire(stops) {
+      var c = document.createElement("canvas"); c.width = 48; c.height = 48;
+      var x = c.getContext("2d"), g = x.createRadialGradient(24, 24, 1, 24, 24, 23);
+      stops.forEach(function(st) { g.addColorStop(st[0], st[1]); });
+      x.fillStyle = g; x.fillRect(0, 0, 48, 48);
       return c;
     }
+    var fireHot = bakeFire([[0, "rgba(255,244,200,0.95)"], [0.4, "rgba(255,190,70,0.6)"], [1, "rgba(255,120,20,0)"]]);
+    var fireCool = bakeFire([[0, "rgba(255,130,30,0.7)"], [0.5, "rgba(214,60,10,0.35)"], [1, "rgba(150,20,0,0)"]]);
+
+    var flames = [];
+    var bubbles = [];
+    var flameTimer = 0;
+    var bubbleTimer = 0;
+    var prevLeft = stateRef.current.leftId, prevRight = stateRef.current.rightId;
+    var pourLeftAt = -1e9, pourRightAt = -1e9;
+    var POUR_MS = 1300;
 
     var smokeParticles = [];
     var sparkParticles = [];
@@ -10058,30 +10113,59 @@ function LabCraftFXCanvas(props) {
       });
     }
 
-    function spawnFoam(cx, rimY, st) {
-      if (foamBubbles.length >= 24) return;
+    function spawnFoam(cx, surf, scale, st) {
+      if (foamBubbles.length >= (st.foams ? 70 : 34)) return;
       foamBubbles.push({
-        x: cx + (Math.random() - 0.5) * 116,
-        y: rimY + 20 + (Math.random() - 0.5) * 32,
-        vx: (Math.random() - 0.5) * 18,
-        vy: -14 + (Math.random() - 0.4) * 26,
-        r: 7 + Math.random() * 14,
+        x: cx + (Math.random() - 0.5) * 168 * scale,
+        y: surf + (Math.random() - 0.6) * 9,
+        vx: (Math.random() - 0.5) * 8,
+        vy: st.foams ? -(24 + Math.random() * 34) : -(1 + Math.random() * 7),
+        r: st.foams ? 6 + Math.random() * 10 : 2.4 + Math.random() * 4.6,
         life: 0,
-        maxLife: 1.1 + Math.random() * 1.0,
-        glow: st.isFlaming || st.isExothermic ? "#fb923c" : (st.fluidColor || "#38bdf8")
+        maxLife: st.foams ? 2 + Math.random() * 1.6 : 0.7 + Math.random() * 1.1
       });
     }
 
-    function spawnPourDroplet(startX, startY, endX, endY, color) {
-      if (dropParticles.length >= 20) return;
-      dropParticles.push({
-        x: startX, y: startY,
-        tx: endX, ty: endY,
-        progress: 0,
-        speed: 1.6 + Math.random() * 0.8,
-        color: color,
-        size: 2.5 + Math.random() * 2.5
+    function spawnBubble(cx, floorY, scale) {
+      if (bubbles.length >= 60) return;
+      bubbles.push({
+        x: cx + (Math.random() - 0.5) * 160 * scale,
+        y: floorY - Math.random() * 14,
+        r: 0.8 + Math.random() * 2.4,
+        v: 42 + Math.random() * 46,
+        ph: Math.random() * 6
       });
+    }
+
+    // Thin stream that keeps the tube's direction and then bends down under gravity
+    function drawStream(mx, my, dir, tx, ty, age, color) {
+      var head = Math.min(1, age / 260), tail = Math.max(0, (age - (POUR_MS - 260)) / 260);
+      var qx = mx + dir * 26, qy = my + 12;
+      ctx.lineCap = "round";
+      var prev = null;
+      for (var n = 0; n <= 18; n++) {
+        var t = tail + (head - tail) * (n / 18), v = 1 - t;
+        var x = v * v * mx + 2 * v * t * qx + t * t * tx, y = v * v * my + 2 * v * t * qy + t * t * ty;
+        if (prev) {
+          ctx.lineWidth = 4.6 - 2.2 * t;
+          ctx.strokeStyle = color; ctx.globalAlpha = 0.85;
+          ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(x, y); ctx.stroke();
+          ctx.lineWidth = 1; ctx.strokeStyle = "#ffffff"; ctx.globalAlpha = 0.5;
+          ctx.beginPath(); ctx.moveTo(prev[0] - 0.9, prev[1]); ctx.lineTo(x - 0.9, y); ctx.stroke();
+        }
+        prev = [x, y];
+      }
+      if (head >= 1 && tail < 1) {
+        var rp = (age % 420) / 420;
+        ctx.globalAlpha = (1 - rp) * 0.7; ctx.lineWidth = 1.2; ctx.strokeStyle = "#ffffff";
+        ctx.beginPath(); ctx.ellipse(tx, ty, 5 + 26 * rp, 1 + 3.4 * rp, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function spawnSplash(x, y, color) {
+      if (dropParticles.length >= 24) return;
+      dropParticles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 70, vy: -(40 + Math.random() * 60), floor: y, size: 0.9 + Math.random() * 1.3, color: color });
     }
 
     function swapPop(arr, idx) {
@@ -10095,9 +10179,12 @@ function LabCraftFXCanvas(props) {
       if (document.hidden) { lastTime = now; return; }
 
       var st = stateRef.current;
-      var showPour = st.isPouring || st.running || (st.benchCount > 0 && st.pourPulse);
-      var isActive = showPour || st.isFlaming || st.isExothermic || st.isSmoking || st.isGasReaction || st.running;
-      var hasParticles = smokeParticles.length > 0 || sparkParticles.length > 0 || foamBubbles.length > 0 || dropParticles.length > 0;
+      if (st.leftId !== prevLeft) { prevLeft = st.leftId; pourLeftAt = st.leftId ? now : -1e9; }
+      if (st.rightId !== prevRight) { prevRight = st.rightId; pourRightAt = st.rightId ? now : -1e9; }
+      var leftAge = now - pourLeftAt, rightAge = now - pourRightAt;
+      var showPour = leftAge < POUR_MS || rightAge < POUR_MS;
+      var isActive = showPour || st.isFlaming || st.isSmoking || st.isBoiling || st.running || st.foams;
+      var hasParticles = smokeParticles.length > 0 || sparkParticles.length > 0 || foamBubbles.length > 0 || dropParticles.length > 0 || flames.length > 0 || bubbles.length > 0;
 
       // Throttle when completely idle (skip clearing/redrawing empty canvas at 60 FPS)
       if (!isActive && !hasParticles) {
@@ -10106,11 +10193,8 @@ function LabCraftFXCanvas(props) {
           ctx.clearRect(0, 0, cachedW, cachedH);
           hasDrawnSomething = false;
         }
-        if (st.benchCount === 0 || (now - lastIdleDraw < 100)) {
-          lastTime = now;
-          return;
-        }
-        lastIdleDraw = now;
+        lastTime = now;
+        return;
       }
 
       var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -10124,58 +10208,36 @@ function LabCraftFXCanvas(props) {
       hasDrawnSomething = true;
 
       var cx = w * 0.5;
-      var rimY = Math.max(95, h - 332);
+      var scale = Math.min(220, w - 156) / LC_BEAKER.w;
+      var rimY = LC_BEAKER.top + LC_BEAKER.rimY * scale;
+      var surf = LC_BEAKER.top + st.surfaceY * scale;
+      var floorY = LC_BEAKER.top + LC_BEAKER.floor * scale;
 
-      // 1. Dual Pouring Iridescent Streams
+      // 1. Reagents are poured once, when they are added
       if (showPour) {
-        var leftMouthX = cx - Math.min(115, w * 0.28);
-        var leftMouthY = 72;
-        var rightMouthX = cx + Math.min(115, w * 0.28);
-        var rightMouthY = 72;
-        var targetY = rimY + 75;
-
+        var rigLeft = (w - Math.min(w, 420)) / 2;
+        var mouthL = rigLeft + 104, mouthR = w - rigLeft - 104;
         ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-        if (st.benchCount >= 1) {
-          var gL = ctx.createLinearGradient(leftMouthX, leftMouthY, cx - 18, targetY);
-          gL.addColorStop(0, st.leftColor || "#38bdf8");
-          gL.addColorStop(0.5, "#c084fc");
-          gL.addColorStop(1, "#fbbf24");
-          ctx.strokeStyle = gL;
-          ctx.lineWidth = st.running ? 4.5 : 3;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(leftMouthX, leftMouthY);
-          ctx.quadraticCurveTo(cx - 42, leftMouthY + 45, cx - 16, targetY);
-          ctx.stroke();
-          if (Math.random() < 0.45) spawnPourDroplet(leftMouthX, leftMouthY, cx - 16, targetY, st.leftColor || "#38bdf8");
+        if (leftAge < POUR_MS) {
+          drawStream(mouthL, 62, 1, cx - 30 * scale, surf, leftAge, st.leftColor);
+          if (leftAge > 260 && Math.random() < 0.4) spawnSplash(cx - 30 * scale, surf, st.leftColor);
         }
-        if (st.benchCount >= 2) {
-          var gR = ctx.createLinearGradient(rightMouthX, rightMouthY, cx + 18, targetY);
-          gR.addColorStop(0, st.rightColor || "#00e5ff");
-          gR.addColorStop(0.5, "#38bdf8");
-          gR.addColorStop(1, "#f97316");
-          ctx.strokeStyle = gR;
-          ctx.lineWidth = st.running ? 4.5 : 3;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(rightMouthX, rightMouthY);
-          ctx.quadraticCurveTo(cx + 42, rightMouthY + 45, cx + 16, targetY);
-          ctx.stroke();
-          if (Math.random() < 0.45) spawnPourDroplet(rightMouthX, rightMouthY, cx + 16, targetY, st.rightColor || "#00e5ff");
+        if (rightAge < POUR_MS) {
+          drawStream(mouthR, 62, -1, cx + 30 * scale, surf, rightAge, st.rightColor);
+          if (rightAge > 260 && Math.random() < 0.4) spawnSplash(cx + 30 * scale, surf, st.rightColor);
         }
         ctx.restore();
       }
 
       // 2. Exothermic Radiant Rim Aura
-      if (st.isFlaming || st.isExothermic || st.running) {
+      if (st.isFlaming || (st.isExothermic && st.running)) {
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         var glowCol = st.isFlaming ? "255,120,20" : st.isExothermic ? "251,146,60" : "0,229,255";
         var pulse = 0.85 + Math.sin(now * 0.008) * 0.15;
         var aura = ctx.createRadialGradient(cx, rimY + 34, 8, cx, rimY + 34, 128 * pulse);
-        aura.addColorStop(0, "rgba(255,250,210," + (st.isFlaming ? 0.65 : 0.35) + ")");
-        aura.addColorStop(0.35, "rgba(" + glowCol + "," + (st.isFlaming ? 0.55 : 0.25) + ")");
+        aura.addColorStop(0, "rgba(255,250,210," + (st.isFlaming ? 0.5 : 0.12) + ")");
+        aura.addColorStop(0.35, "rgba(" + glowCol + "," + (st.isFlaming ? 0.4 : 0.1) + ")");
         aura.addColorStop(1, "rgba(" + glowCol + ",0)");
         ctx.fillStyle = aura;
         ctx.beginPath();
@@ -10189,22 +10251,66 @@ function LabCraftFXCanvas(props) {
       sparkTimer += dt;
       foamTimer += dt;
 
-      if (st.isSmoking || st.benchCount > 0) {
-        var smokeRate = st.isSmoking ? 0.065 : 0.42;
-        if (smokeTimer >= smokeRate) {
-          smokeTimer = 0;
-          spawnSmoke(cx, rimY, st);
-        }
+      flameTimer += dt;
+      bubbleTimer += dt;
+
+      if (st.isSmoking && smokeTimer >= (st.running || st.isFlaming ? 0.065 : 0.16)) {
+        smokeTimer = 0;
+        spawnSmoke(cx, surf - 14, st);
       }
 
-      if ((st.isFlaming || (st.running && st.isExothermic) || st.isPouring) && sparkTimer >= (st.isFlaming ? 0.035 : 0.075)) {
+      if (st.isFlaming && sparkTimer >= 0.05) {
         sparkTimer = 0;
-        spawnSpark(cx, rimY, st);
+        spawnSpark(cx, surf - 18, st);
       }
 
-      if ((st.isFlaming || (st.running && (st.isExothermic || st.isGasReaction))) && foamTimer >= 0.065) {
+      if (st.isFlaming && flameTimer >= 0.016 && flames.length < 80) {
+        flameTimer = 0;
+        for (var q = 0; q < 2; q++) flames.push({ x: cx + (Math.random() + Math.random() - 1) * 46 * scale, y: surf - 2, vx: 0, vy: -(80 + Math.random() * 110), r: 15 + Math.random() * 15, life: 0, maxLife: 0.45 + Math.random() * 0.45, ph: Math.random() * 6 });
+      }
+
+      var fizzing = st.running && st.isGasReaction;
+      if ((fizzing || st.isBoiling || st.isFlaming) && bubbleTimer >= (fizzing ? 0.02 : 0.05)) {
+        bubbleTimer = 0;
+        spawnBubble(cx, floorY, scale);
+        if (fizzing) spawnBubble(cx, floorY, scale);
+      }
+
+      if ((fizzing || st.foams || st.isBoiling) && foamTimer >= (st.isBoiling && !fizzing ? 0.09 : 0.03)) {
         foamTimer = 0;
-        spawnFoam(cx, rimY, st);
+        spawnFoam(cx, surf, scale, st);
+      }
+
+      // Gas bubbles climb through the liquid and swell slightly
+      ctx.lineWidth = 0.8;
+      for (var b = bubbles.length - 1; b >= 0; b--) {
+        var bb = bubbles[b];
+        bb.y -= bb.v * dt;
+        bb.r += 0.5 * dt;
+        if (bb.y <= surf + 3) { swapPop(bubbles, b); continue; }
+        var bx = bb.x + Math.sin(now * 0.006 + bb.ph) * 2;
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = "rgba(255,255,255,0.18)";
+        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.beginPath(); ctx.arc(bx, bb.y, bb.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      if (flames.length) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (var fl = flames.length - 1; fl >= 0; fl--) {
+          var fm = flames[fl];
+          fm.life += dt;
+          if (fm.life >= fm.maxLife) { swapPop(flames, fl); continue; }
+          var u = fm.life / fm.maxLife;
+          fm.y += fm.vy * dt;
+          fm.x += (cx - fm.x) * 1.6 * dt + Math.sin(now * 0.012 + fm.ph) * 22 * dt;
+          var fs = fm.r * (1.25 - u) * 2;
+          ctx.globalAlpha = (1 - u) * 0.42;
+          ctx.drawImage(u < 0.42 ? fireHot : fireCool, fm.x - fs / 2, fm.y - fs * 0.75, fs, fs * 1.5);
+        }
+        ctx.restore();
       }
 
       // 4. Draw & Update Volumetric Smoke Plumes (pre-tinted sprite, zero shadowBlur)
@@ -10236,14 +10342,14 @@ function LabCraftFXCanvas(props) {
         var fp = fb.life / fb.maxLife;
         fb.x += fb.vx * dt;
         fb.y += fb.vy * dt;
-        fb.vy += 18 * dt;
+        fb.vy += (fb.r > 7 ? 12 : 2) * dt;
         var fr = fb.r * (0.65 + Math.sin(fp * Math.PI) * 0.55);
         var fa = (1 - fp * fp) * 0.92;
-        var fSprite = getFoamSprite(fb.glow);
-        var fDraw = fr * 3.1;
+
+        var fDraw = fr * 2;
 
         ctx.globalAlpha = fa;
-        ctx.drawImage(fSprite, fb.x - fDraw / 2, fb.y - fDraw / 2, fDraw, fDraw);
+        ctx.drawImage(foamSprite, fb.x - fDraw / 2, fb.y - fDraw / 2, fDraw, fDraw);
       }
       ctx.globalAlpha = 1;
 
@@ -10275,20 +10381,17 @@ function LabCraftFXCanvas(props) {
         ctx.fill();
       }
 
+      ctx.globalCompositeOperation = "source-over";
       for (var d = dropParticles.length - 1; d >= 0; d--) {
         var dp = dropParticles[d];
-        dp.progress += dp.speed * dt;
-        if (dp.progress >= 1) { swapPop(dropParticles, d); continue; }
-        var t1 = dp.progress;
-        var inv = 1 - t1;
-        var ctrlX = (dp.x + dp.tx) * 0.5;
-        var ctrlY = dp.y + 42;
-        var dx = inv * inv * dp.x + 2 * inv * t1 * ctrlX + t1 * t1 * dp.tx;
-        var dy = inv * inv * dp.y + 2 * inv * t1 * ctrlY + t1 * t1 * dp.ty;
+        dp.vy += 420 * dt;
+        dp.x += dp.vx * dt;
+        dp.y += dp.vy * dt;
+        if (dp.y > dp.floor) { swapPop(dropParticles, d); continue; }
         ctx.globalAlpha = 0.9;
         ctx.fillStyle = dp.color;
         ctx.beginPath();
-        ctx.arc(dx, dy, dp.size, 0, Math.PI * 2);
+        ctx.arc(dp.x, dp.y, dp.size, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -10300,7 +10403,6 @@ function LabCraftFXCanvas(props) {
       if (ro) ro.disconnect();
       window.removeEventListener("resize", syncSize);
       tintedPuffCache.clear();
-      foamSpriteCache.clear();
     };
   }, []);
 
@@ -10316,6 +10418,213 @@ function LabCraftFXCanvas(props) {
         zIndex: 28
       }}
     />
+  );
+}
+
+/* ═══ REALISTIC BENCH GLASSWARE ═══ */
+function lcMix(a, b, t) {
+  var h = function(c) {
+    var m = /^#([0-9a-f]{6})/i.exec(c || "");
+    var n = parseInt(m ? m[1] : "bfe3ee", 16);
+    return [n >> 16, (n >> 8) & 255, n & 255];
+  };
+  var x = h(a), y = h(b);
+  return "#" + x.map(function(v, i) { return Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0"); }).join("");
+}
+
+var LC_WATER = "#bfe3ee";
+// Colour each reagent really gives a solution. Anything not listed is colourless.
+var LC_SOLUTION_COLORS = { cuso4: "#2f8fe0", kmno4: "#7a1fa2", litmus: "#8b6fc4", i2: "#a8621b", luminol: "#dfeac4", dish_soap: "#f3a6c4", fe2o3: "#a3492a", starch: "#e9eef0", baking_soda: "#dcebf0", ca_oh_2: "#e3ecee", caco3: "#e6ecec", vinegar: "#eee9cc", hno3: "#eee6c2" };
+var LC_SOLID_COLORS = { na: "#c9ced4", k: "#b9bfd0", fe: "#7d7f86", zn: "#a9b4ba", mg: "#d5dade", cu: "#c46a35", al: "#c3cace", c: "#2b2b2e", s: "#e6c71f", mno2: "#2c2a2a", fe2o3: "#8c3b22", caco3: "#eef0ee", i2: "#3d2a4a" };
+
+// Decides what the vessel should look like from the bench contents and the reaction data.
+function getVesselLook(bench, rx, underway) {
+  var look = { liquid: LC_WATER, alpha: 0.42, glow: null, cloud: null, solids: [] };
+  if (rx && underway) {
+    var pair = bench.map(function(b) { return b.id; }).sort().join("+");
+    if (rx.anim === "luminol_glow") { look.liquid = "#2f9bff"; look.alpha = 0.8; look.glow = "#38bdf8"; }
+    else if (rx.type === "precipitation") { look.cloud = rx.color; look.liquid = lcMix(rx.color, LC_WATER, 0.45); look.alpha = 0.72; }
+    else if (pair === "cu+hno3") { look.liquid = "#2f9c95"; look.alpha = 0.78; }
+    else if (rx.type === "gas_evolution") { look.liquid = lcMix(rx.color, LC_WATER, 0.7); look.alpha = 0.5; }
+    else if (rx.type !== "neutralization" && rx.type !== "violent" && rx.type !== "combustion") { look.liquid = lcMix(rx.color, LC_WATER, 0.3); look.alpha = 0.7; }
+    return look;
+  }
+  bench.forEach(function(b) {
+    if (LC_SOLID_COLORS[b.id]) look.solids.push({ id: b.id, color: LC_SOLID_COLORS[b.id], floats: b.id === "na" || b.id === "k" });
+    var c = LC_SOLUTION_COLORS[b.id];
+    if (!c || (LC_SOLID_COLORS[b.id] && b.id !== "i2")) return;
+    look.liquid = look.alpha > 0.5 ? lcMix(look.liquid, c, 0.5) : c;
+    look.alpha = b.id === "kmno4" || b.id === "cuso4" || b.id === "i2" ? 0.82 : 0.6;
+  });
+  return look;
+}
+
+// Geometry is shared with LabCraftFXCanvas so streams and bubbles meet the drawn surface.
+var LC_BEAKER = { w: 220, h: 232, rimY: 14, top: 84, floor: 220 };
+function lcBeakerY(ml) { return 206 - ml * 0.336; }
+
+function RealisticBeaker(props) {
+  var look = props.look;
+  var surfY = lcBeakerY(props.ml);
+  var deep = lcMix(look.liquid, "#04121c", 0.45);
+  var light = lcMix(look.liquid, "#ffffff", 0.45);
+  var spin = props.stirRpm > 0;
+  var dip = spin ? 8 + 34 * Math.min(1, props.stirRpm / 1500) : 0;
+  var inside = "M17 16 V198 Q17 221 42 221 H178 Q203 221 203 198 V16 Z";
+  var mercury = Math.max(8, Math.min(118, 8 + props.temp));
+  return (
+    <svg viewBox="0 0 220 232" width="100%" style={{ display: "block", overflow: "visible" }} aria-hidden="true">
+      <defs>
+        <clipPath id="lcbIn"><path d={inside} /></clipPath>
+        <linearGradient id="lcbLiq" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={look.liquid} stopOpacity={look.alpha} />
+          <stop offset="1" stopColor={deep} stopOpacity={Math.min(0.95, look.alpha + 0.14)} />
+        </linearGradient>
+        <linearGradient id="lcbEdge" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#02070d" stopOpacity="0.55" />
+          <stop offset="0.12" stopColor="#ffffff" stopOpacity="0.10" />
+          <stop offset="0.5" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="0.86" stopColor="#ffffff" stopOpacity="0.07" />
+          <stop offset="1" stopColor="#02070d" stopOpacity="0.6" />
+        </linearGradient>
+        <linearGradient id="lcbGlass" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#e8f4fb" stopOpacity="0.34" />
+          <stop offset="0.07" stopColor="#e8f4fb" stopOpacity="0.07" />
+          <stop offset="0.93" stopColor="#e8f4fb" stopOpacity="0.05" />
+          <stop offset="1" stopColor="#e8f4fb" stopOpacity="0.28" />
+        </linearGradient>
+        <linearGradient id="lcbShine" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.55" />
+          <stop offset="0.6" stopColor="#ffffff" stopOpacity="0.20" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id="lcbSurf" cx="0.4" cy="0.3" r="0.75">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.55" />
+          <stop offset="0.45" stopColor={light} stopOpacity="0.75" />
+          <stop offset="1" stopColor={look.liquid} stopOpacity="0.85" />
+        </radialGradient>
+        {look.cloud && <radialGradient id="lcbCloud"><stop offset="0" stopColor={look.cloud} stopOpacity="0.6" /><stop offset="1" stopColor={look.cloud} stopOpacity="0" /></radialGradient>}
+      </defs>
+
+      {look.glow && <ellipse cx="110" cy="140" rx="128" ry="112" fill={look.glow} opacity="0.20" style={{ filter: "blur(16px)" }} />}
+
+      {/* Back of the glass and far side of the rim */}
+      <path d={inside} fill="url(#lcbGlass)" />
+      <ellipse cx="110" cy="14" rx="95" ry="8.5" fill="rgba(226,240,248,0.06)" stroke="rgba(226,240,248,0.45)" strokeWidth="1.2" />
+
+      {/* pH electrode */}
+      <rect x="33" y="-14" width="9" height="20" rx="2" fill="#1f2937" stroke="#475569" strokeWidth="0.6" />
+      <rect x="34.5" y="6" width="6" height="142" fill="rgba(214,234,244,0.30)" stroke="rgba(235,246,252,0.65)" strokeWidth="0.8" />
+      <rect x="36.8" y="6" width="1.4" height="138" fill="#8f9aa6" />
+      <circle cx="37.5" cy="152" r="5.5" fill="rgba(190,222,238,0.55)" stroke="rgba(240,250,255,0.85)" strokeWidth="0.9" />
+
+      {/* Alcohol thermometer: the red column follows the temperature */}
+      <rect x="181" y="-14" width="6.5" height="170" rx="3.2" fill="rgba(226,240,248,0.26)" stroke="rgba(240,248,252,0.7)" strokeWidth="0.8" />
+      {[20, 38, 56, 74, 92, 110, 128].map(function(y) { return <line key={y} x1="184.6" y1={y} x2="187" y2={y} stroke="rgba(240,248,252,0.75)" strokeWidth="0.7" />; })}
+      <rect x="183.4" y="0" width="1.8" height="152" fill="#dc2626" style={{ transformOrigin: "184px 152px", transform: "scaleY(" + (mercury / 152).toFixed(3) + ")", transition: "transform 1.2s ease" }} />
+      <circle cx="184.3" cy="155" r="4.6" fill="#dc2626" stroke="rgba(255,255,255,0.6)" strokeWidth="0.8" />
+
+      {/* Liquid: slides up and down inside the glass */}
+      <g clipPath="url(#lcbIn)">
+        <g style={{ transform: "translateY(" + surfY + "px)", transition: "transform 0.9s cubic-bezier(.3,.7,.3,1)" }}>
+          <path d="M10 0 Q110 15 210 0 V240 H10 Z" fill="url(#lcbLiq)" style={{ transition: "fill 0.6s ease" }} />
+          <ellipse cx="110" cy="0" rx="93" ry="7.6" fill="url(#lcbSurf)" className={spin ? "lc-surface-rock" : undefined} style={{ transformOrigin: "110px 0px" }} />
+          <path d="M17 0 Q110 15.5 203 0" fill="none" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="1.1" />
+          {spin && (
+            <g opacity="0.8">
+              <ellipse cx="110" cy="0.6" rx="24" ry="3.4" fill={deep} opacity="0.55" />
+              <path d={"M88 1 Q106 " + (dip * 0.35) + " 109 " + dip + " Q112 " + (dip * 0.35) + " 132 1 Z"} fill="#ffffff" opacity="0.18" />
+              <ellipse cx="110" cy="0.6" rx="36" ry="4.6" fill="none" stroke="#ffffff" strokeOpacity="0.3" strokeWidth="0.8" />
+            </g>
+          )}
+        </g>
+
+        {look.cloud && (
+          <g className="lc-cloud">
+            <ellipse cx="78" cy="140" rx="80" ry="58" fill="url(#lcbCloud)" />
+            <ellipse cx="146" cy="172" rx="78" ry="52" fill="url(#lcbCloud)" />
+          </g>
+        )}
+        {look.cloud && props.settled && <path d="M17 223 V209 Q60 200 110 206 Q160 199 203 210 V223 Z" fill={lcMix(look.cloud, "#5b4a20", 0.12)} opacity="0.92" />}
+
+        {look.solids.map(function(sd, i) {
+          var x = 74 + i * 58, y = sd.floats ? surfY - 3 : 209;
+          return (
+            <g key={sd.id} style={{ transform: "translate(" + x + "px," + y + "px)", transition: "transform 0.9s ease" }}>
+              <path d="M0 9 L3 1 L11 -2 L19 2 L22 9 Z" fill={sd.color} stroke="rgba(0,0,0,0.45)" strokeWidth="0.7" />
+              <path d="M3 1 L11 -2 L12 4 Z" fill="#ffffff" opacity="0.35" />
+              {!sd.floats && <path d="M20 10 L23 4 L30 4 L33 10 Z M-9 10 L-6 5 L-1 6 L1 10 Z" fill={sd.color} stroke="rgba(0,0,0,0.4)" strokeWidth="0.6" />}
+            </g>
+          );
+        })}
+
+        {/* Magnetic stir bar seen from the side: it turns flat on the base */}
+        <ellipse cx="110" cy="216" rx="24" ry="3.4" fill="#000" opacity="0.28" />
+        {spin && <ellipse cx="110" cy="212" rx="20" ry="4" fill="#ffffff" opacity="0.16" />}
+        <rect x="90" y="208" width="40" height="7.5" rx="3.7" fill="#f3f6f8" stroke="#aeb8c0" strokeWidth="0.7" style={{ transformOrigin: "110px 212px", animation: spin ? "stirBarSide " + props.stirDuration + "s infinite ease-in-out" : "none" }} />
+
+        <path d={inside} fill="url(#lcbEdge)" />
+      </g>
+
+      {/* Printed white scale, matches the liquid level */}
+      <g stroke="#f4f9fc" strokeOpacity="0.78" fill="#f4f9fc" fillOpacity="0.88" fontSize="10" fontWeight="600" style={{ fontFamily: "inherit" }}>
+        {[100, 200, 300, 400, 500].map(function(ml) {
+          var y = lcBeakerY(ml);
+          return (
+            <g key={ml}>
+              <line x1="56" y1={y} x2="72" y2={y + 0.8} strokeWidth="1.2" />
+              <text x="76" y={y + 4.2} stroke="none">{ml === 500 ? "500 mL" : ml}</text>
+              {ml < 500 && <line x1="56" y1={y - 16.8} x2="65" y2={y - 16.3} strokeWidth="0.8" />}
+            </g>
+          );
+        })}
+      </g>
+
+      {/* Front glass: walls, thick base, spout and window reflections */}
+      <path d="M15 14 V198 Q15 224 42 224 H178 Q205 224 205 198 V14" fill="none" stroke="rgba(226,240,248,0.62)" strokeWidth="2" />
+      <path d="M24 212 Q40 220.5 64 220.5 H156 Q180 220.5 196 212" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M22 26 Q26 100 23 188 L30 190 Q34 100 30 27 Z" fill="url(#lcbShine)" />
+      <path d="M196 30 Q194 110 197 176" fill="none" stroke="#ffffff" strokeOpacity="0.32" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M148 34 Q160 36 172 34 L172 82 Q160 85 149 82 Z" fill="#ffffff" opacity="0.07" />
+      <path d="M205 14 A95 8.5 0 0 1 15 14 L4 9 Q9 15 15 19" fill="none" stroke="rgba(245,251,255,0.85)" strokeWidth="1.9" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function RealisticBurner(props) {
+  var on = props.state !== "off";
+  var roar = props.state === "roar";
+  return (
+    <svg viewBox="0 0 260 76" width="100%" style={{ display: "block", overflow: "visible" }} aria-hidden="true">
+      <defs>
+        <linearGradient id="lcbnSteel" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#3a424b" /><stop offset="0.35" stopColor="#c3ccd4" /><stop offset="1" stopColor="#30373f" /></linearGradient>
+        <linearGradient id="lcbnBrass" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#7a4e12" /><stop offset="0.35" stopColor="#f0c566" /><stop offset="1" stopColor="#6b430d" /></linearGradient>
+        <linearGradient id="lcbnOuter" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#2f5bff" stopOpacity="0.75" /><stop offset="0.55" stopColor="#4d8dff" stopOpacity="0.45" /><stop offset="1" stopColor={roar ? "#a78bfa" : "#7dd3fc"} stopOpacity="0.05" /></linearGradient>
+        <linearGradient id="lcbnInner" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#7fd6ff" stopOpacity="0.95" /><stop offset="1" stopColor="#e8fbff" stopOpacity="0.9" /></linearGradient>
+      </defs>
+      <ellipse cx="130" cy="74" rx="112" ry="4" fill="#000" opacity="0.45" />
+      {/* Tripod and gauze */}
+      <path d="M44 5 L30 73 M216 5 L230 73" stroke="#4b5560" strokeWidth="3.6" strokeLinecap="round" />
+      <path d="M44 5 L30 73 M216 5 L230 73" stroke="#9aa5af" strokeOpacity="0.45" strokeWidth="1" strokeLinecap="round" />
+      <rect x="36" y="2" width="188" height="3.6" rx="1.6" fill="#77828d" />
+      <path d="M38 3.8 H222" stroke="#20262c" strokeWidth="1.2" strokeDasharray="2 2" />
+      <rect x="84" y="1" width="92" height="3.4" rx="1.6" fill={roar ? "#ffb27a" : "#dfe3e6"} style={{ transition: "fill 1.4s ease" }} />
+      {on && (
+        <g className="lc-flame" style={{ transformOrigin: "130px 42px" }}>
+          {roar
+            ? <path d="M124 43 C114 30 118 16 96 7 Q130 3 164 7 C142 16 146 30 136 43 Z" fill="url(#lcbnOuter)" />
+            : <path d="M124.5 43 C119 34 124 24 130 14 C136 24 141 34 135.5 43 Z" fill="url(#lcbnOuter)" />}
+          <path d={roar ? "M125.5 43 C124 34 127 26 130 19 C133 26 136 34 134.5 43 Z" : "M126 43 C125.5 38 128 33 130 29 C132 33 134.5 38 134 43 Z"} fill="url(#lcbnInner)" />
+        </g>
+      )}
+      {/* Barrel, air collar, gas inlet and base */}
+      <rect x="124" y="43" width="12" height="24" fill="url(#lcbnSteel)" />
+      <rect x="122.5" y="42" width="15" height="2.6" rx="1" fill="#a8b2bb" />
+      <rect x="121.5" y="54" width="17" height="8" rx="1.5" fill="url(#lcbnBrass)" />
+      <ellipse cx="130" cy="58" rx={roar ? 3 : 1.6} ry="2.4" fill="#1a1206" />
+      <path d="M138 65 H156 Q164 65 170 69 T196 73" fill="none" stroke="#b4532a" strokeWidth="4" strokeLinecap="round" />
+      <path d="M104 74 Q106 67 120 66 H140 Q154 67 156 74 Z" fill="url(#lcbnSteel)" />
+    </svg>
   );
 }
 
@@ -10427,11 +10736,11 @@ function HeroReactionChamber(props) {
   }, [bench, result]);
 
   var phStatus = useMemo(function() {
-    if (currentPH < 3.0) return "ACIDIC SURGE";
-    if (currentPH < 6.5) return "MILD ACID";
-    if (currentPH <= 7.5) return "NEUTRAL SOL";
-    if (currentPH <= 11.5) return "BASIC SOL";
-    return "ALKALINE SURGE";
+    if (currentPH < 3.0) return "Strong acid";
+    if (currentPH < 6.5) return "Weak acid";
+    if (currentPH <= 7.5) return "Neutral";
+    if (currentPH <= 11.5) return "Weak base";
+    return "Strong base";
   }, [currentPH]);
 
   var phColor = useMemo(function() {
@@ -10443,10 +10752,11 @@ function HeroReactionChamber(props) {
   }, [currentPH]);
 
   var tempStatus = useMemo(function() {
-    if (currentTemp > 98) return "BOILING 100°C+";
-    if (currentTemp > 65) return "EXOTHERMIC SURGE";
-    if (currentTemp < 18) return "ENDOTHERMIC CHILL";
-    return "AMBIENT NOMINAL";
+    if (currentTemp > 98) return "Boiling";
+    if (currentTemp > 65) return "Hot";
+    if (currentTemp > 35) return "Warm";
+    if (currentTemp < 18) return "Cold";
+    return "Room temp";
   }, [currentTemp]);
 
   var pressure = useMemo(function() {
@@ -10483,10 +10793,7 @@ function HeroReactionChamber(props) {
   var handleArmReagent = function(reagentId) {
     var item = ITEMS.find(function(it){ return it.id === reagentId; });
     if (!item) return;
-    if (bench.length >= 2) {
-      removeItem(bench[bench.length - 1].id);
-    }
-    addItem(item);
+    addItem(item, true);
     setDropKey(function(k){ return k + 1; });
     playPlop();
     triggerHaptic("react");
@@ -10519,8 +10826,7 @@ function HeroReactionChamber(props) {
     }, 900);
     var naItem = ITEMS.find(function(it){ return it.id === "na"; });
     if (naItem && !bench.some(function(it){ return it.id === "na"; })) {
-      if (bench.length >= 2) removeItem(bench[bench.length - 1].id);
-      addItem(naItem);
+      addItem(naItem, true);
     }
   };
 
@@ -10536,16 +10842,17 @@ function HeroReactionChamber(props) {
   };
 
   // Fluid height & Stir calculations
-  var fluidHeight = bench.length === 0 ? 120 : bench.length === 1 ? 190 : (running || done) ? 250 : 220;
+  var fluidMl = bench.length === 0 ? 150 : bench.length === 1 ? 230 : (running || done) ? 320 : 300;
   var stirDuration = stirRpm <= 0 ? 0 : Math.max(0.06, 0.8 - (stirRpm / 1800) * 0.74);
-  var vortexScale = stirRpm <= 0 ? 0 : Math.min(1, stirRpm / 1000);
+  var rxNow = result || (running ? reaction : null);
+  var look = useMemo(function() { return getVesselLook(bench, rxNow, running || done); }, [bench, rxNow, running, done]);
 
   // Background atmosphere radial glow
   var ambientBg = useMemo(function() {
     if (sodiumFlash) return "radial-gradient(circle at 50% 60%, rgba(239,68,68,0.55) 0%, rgba(245,158,11,0.3) 50%, transparent 80%)";
     if (isDarkRoom) return "radial-gradient(circle at 50% 60%, rgba(5,231,119,0.5) 0%, rgba(0,229,255,0.35) 40%, transparent 80%)";
-    if (burnerState === "roar") return "radial-gradient(circle at 50% 60%, rgba(245,158,11,0.28) 0%, rgba(0,229,255,0.14) 45%, transparent 75%)";
-    return "radial-gradient(circle at 50% 60%, rgba(0,229,255,0.2) 0%, rgba(5,231,119,0.1) 40%, transparent 75%)";
+    if (burnerState === "roar") return "radial-gradient(circle at 50% 60%, rgba(245,158,11,0.16) 0%, rgba(148,178,200,0.12) 45%, transparent 78%)";
+    return "radial-gradient(ellipse at 50% 38%, rgba(148,178,200,0.20) 0%, rgba(60,84,104,0.10) 45%, transparent 78%)";
   }, [sodiumFlash, isDarkRoom, burnerState]);
 
     // Reaction effect detectors (Smoke, Fire, Steam, Boiling)
@@ -10556,8 +10863,9 @@ function HeroReactionChamber(props) {
   var isGasReaction = (result && (result.type === "gas_evolution" || result.anim === "fizz")) ||
                       (reaction && (reaction.type === "gas_evolution" || reaction.anim === "fizz"));
   var isBoiling = burnerState === "roar" || currentTemp >= 95;
-  var isSmoking = (running && (isExothermic || isGasReaction || isViolent)) || isBoiling || sodiumFlash || (done && isExothermic);
-  var isFlaming = (running && (isViolent || (reaction && reaction.type === "combustion") || (result && result.type === "combustion"))) || sodiumFlash;
+  // "explode" is also used for lively foaming, so only show fire where something really burns
+  var burns = !!rxNow && (rxNow.type === "combustion" || rxNow.type === "violent" || /fire|flame|burn|ignit|spark|thermite/i.test(rxNow.name + " " + rxNow.eq));
+  var isFlaming = (running && burns) || sodiumFlash;
 
   // Dynamic Chemical Vapor / Smoke Profiling
   var rxnName = (result && result.name) || (reaction && reaction.name) || "";
@@ -10565,31 +10873,22 @@ function HeroReactionChamber(props) {
   var isNO2 = rxnName.indexOf("NO2") !== -1 || rxnEq.indexOf("NO2") !== -1 || (bench.some(function(b){return b.id==="cu";}) && bench.some(function(b){return b.id==="hno3";}));
   var isPurpleVapor = rxnName.indexOf("purple") !== -1 || rxnEq.indexOf("purple") !== -1 || (bench.some(function(b){return b.id==="k";}) && bench.some(function(b){return b.id==="i2";}));
 
-  var smokeGrad = useMemo(function() {
-    if (isNO2) {
-      return "radial-gradient(circle, rgba(180,83,9,0.92) 0%, rgba(217,119,6,0.65) 45%, transparent 75%)";
-    }
-    if (isPurpleVapor) {
-      return "radial-gradient(circle, rgba(192,132,252,0.9) 0%, rgba(147,51,234,0.6) 45%, transparent 75%)";
-    }
-    if (sodiumFlash || isViolent) {
-      return "radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(254,240,138,0.55) 40%, rgba(203,213,225,0.3) 65%, transparent 80%)";
-    }
-    return "radial-gradient(circle, rgba(255,255,255,0.88) 0%, rgba(226,232,240,0.55) 45%, transparent 75%)";
-  }, [isNO2, isPurpleVapor, sodiumFlash, isViolent]);
+  // CO2 and H2 are invisible: only coloured gas, real fumes, fire and steam are drawn
+  var hasFumes = isNO2 || isPurpleVapor || burns || /smoke|fume|vapou?r/i.test(rxnName);
+  var isSmoking = (running && hasFumes) || isBoiling || sodiumFlash;
 
   var reactionEffectNotice = useMemo(function() {
-    if (isFlaming) return { icon: "🔥", text: "VIOLENT COMBUSTION & SPARKS ERUPTING!", color: "#ff3d00", bg: "rgba(255,61,0,0.2)" };
-    if (isNO2 && isSmoking) return { icon: "☣️", text: "TOXIC RED-BROWN NO₂ FUMES BILLOWING!", color: "#fb923c", bg: "rgba(180,83,9,0.25)" };
-    if (isPurpleVapor && isSmoking) return { icon: "✨", text: "PURPLE IODINE VAPOR DEFLAGRATION!", color: "#c084fc", bg: "rgba(192,132,252,0.25)" };
-    if (isSmoking && isExothermic) return { icon: "💨", text: "EXOTHERMIC DENSE STEAM & SMOKE PLUMES!", color: "#00e5ff", bg: "rgba(0,229,255,0.2)" };
-    if (isSmoking && isGasReaction) return { icon: "⚗️", text: "VIGOROUS GAS EFFERVESCENCE & VAPOR!", color: "#00e676", bg: "rgba(0,230,118,0.2)" };
-    if (isBoiling) return { icon: "♨️", text: "THERMAL BOILING & STEAM HAZE (100°C+)", color: "#facc15", bg: "rgba(250,204,21,0.2)" };
+    if (isFlaming) return { icon: "🔥", text: "Violent reaction: flame and sparks!", color: "#ff3d00", bg: "rgba(255,61,0,0.2)" };
+    if (isNO2 && isSmoking) return { icon: "☣️", text: "Toxic red-brown NO₂ gas!", color: "#fb923c", bg: "rgba(180,83,9,0.25)" };
+    if (isPurpleVapor && isSmoking) return { icon: "✨", text: "Purple iodine vapour!", color: "#c084fc", bg: "rgba(192,132,252,0.25)" };
+    if (running && isExothermic && !isGasReaction) return { icon: "💨", text: "Giving off heat", color: "#00e5ff", bg: "rgba(0,229,255,0.2)" };
+    if (running && isGasReaction) return { icon: "⚗️", text: "Gas bubbling off", color: "#00e676", bg: "rgba(0,230,118,0.2)" };
+    if (isBoiling) return { icon: "♨️", text: "Boiling: steam rising", color: "#facc15", bg: "rgba(250,204,21,0.2)" };
     return null;
   }, [isFlaming, isNO2, isPurpleVapor, isSmoking, isExothermic, isGasReaction, isBoiling]);
 
   return (
-    <div style={{ background: isDarkRoom ? "#04050a" : "#070913", color: "#e1e1f1", minHeight: "100%", position: "relative", paddingBottom: 16 }} className="bg-cyber-grid">
+    <div data-dark="1" style={{ background: isDarkRoom ? "#04050a" : "#070913", color: "#e1e1f1", minHeight: "100%", position: "relative", paddingBottom: 16 }} className="bg-cyber-grid">
       
       {/* ── 1. TOP STATUS BAR (Hidden when embedded under LabCraft unified header) ── */}
       {!props.hideTopBar && (
@@ -10601,9 +10900,9 @@ function HeroReactionChamber(props) {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 900, letterSpacing: "-0.01em", color: "#e0f2fe", display: "flex", alignItems: "center", gap: 5, fontFamily: "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               <span>LAB CRAFT</span>
-              <span className="font-mono" style={{ fontSize: 9, color: "rgba(255,255,255,0.45)", fontWeight: 600 }}>v3.4</span>
+              <span className="font-mono" style={{ fontSize: 11, color: "rgba(255,255,255,0.45)", fontWeight: 600 }}>v3.4</span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 9, color: "#00e676", letterSpacing: "0.06em", fontWeight: 700, whiteSpace: "nowrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "#00e676", letterSpacing: "0.06em", fontWeight: 700, whiteSpace: "nowrap" }}>
               <span style={{ width: 6, height: 6, flexShrink: 0, borderRadius: "50%", background: "#00e676", boxShadow: "0 0 6px #00e676", display: "inline-block", animation: "pulse 1.4s infinite" }}></span>
               <span>{props.isPro ? "PRO AD-FREE LAB" : "SIMULATOR ONLINE"}</span>
             </div>
@@ -10613,27 +10912,27 @@ function HeroReactionChamber(props) {
           {props.career && (function() {
             var rk = getRankForXP(props.career.xp);
             return (
-              <span className="font-mono tabular-nums" title={rk.current.title + " (" + props.career.xp + " XP)"} style={{ padding: "4px 6px", borderRadius: 7, fontSize: 10, fontWeight: 900, background: rk.current.bg, border: "1px solid " + rk.current.color + "66", color: rk.current.color, display: "flex", alignItems: "center", gap: 3 }}>
+              <span className="font-mono tabular-nums" title={rk.current.title + " (" + props.career.xp + " XP)"} style={{ padding: "4px 6px", borderRadius: 7, fontSize: 11, fontWeight: 900, background: rk.current.bg, border: "1px solid " + rk.current.color + "66", color: rk.current.color, display: "flex", alignItems: "center", gap: 3 }}>
                 <span>{rk.current.badge}</span>
                 <span>Lv{rk.current.level}</span>
               </span>
             );
           })()}
           {props.togglePPE && (
-            <button onClick={props.togglePPE} title="Toggle PPE Safety Shield & Goggles" style={{ padding: "5px 7px", borderRadius: 7, fontSize: 10, fontWeight: 900, background: props.ppeEnabled ? "rgba(0,230,118,0.16)" : "rgba(239,68,68,0.14)", border: "1px solid " + (props.ppeEnabled ? "#00e676" : "#ef4444"), color: props.ppeEnabled ? "#00e676" : "#f87171", cursor: "pointer", display: "flex", alignItems: "center", gap: 2 }}>
+            <button onClick={props.togglePPE} title="Toggle PPE Safety Shield & Goggles" style={{ padding: "5px 7px", borderRadius: 7, fontSize: 11, fontWeight: 900, background: props.ppeEnabled ? "rgba(0,230,118,0.16)" : "rgba(239,68,68,0.14)", border: "1px solid " + (props.ppeEnabled ? "#00e676" : "#ef4444"), color: props.ppeEnabled ? "#00e676" : "#f87171", cursor: "pointer", display: "flex", alignItems: "center", gap: 2 }}>
               <span>🥽</span> <span>{props.ppeEnabled ? "PPE" : "OFF"}</span>
             </button>
           )}
-          <button onClick={function(){ setShowScientistID(true); playBeep("tick"); }} style={{ padding: "5px 7px", borderRadius: 7, fontSize: 10, fontWeight: 800, background: "rgba(56,189,248,0.12)", border: "1px solid rgba(56,189,248,0.38)", color: "#38bdf8", cursor: "pointer", display: "flex", alignItems: "center", gap: 3 }}>
+          <button onClick={function(){ setShowScientistID(true); playBeep("tick"); }} style={{ padding: "5px 7px", borderRadius: 7, fontSize: 11, fontWeight: 800, background: "rgba(56,189,248,0.12)", border: "1px solid rgba(56,189,248,0.38)", color: "#38bdf8", cursor: "pointer", display: "flex", alignItems: "center", gap: 3 }}>
             <LabIcon name="idcard" size={13} color="#38bdf8" /> <span>ID</span>
           </button>
-          <button onClick={function(){ setShowMegaFX(true); playBeep("tick"); }} style={{ padding: "5px 7px", borderRadius: 7, fontSize: 10, fontWeight: 800, background: "rgba(244,63,94,0.14)", border: "1px solid rgba(244,63,94,0.45)", color: "#fb7185", cursor: "pointer", display: "flex", alignItems: "center", gap: 3 }}>
+          <button onClick={function(){ setShowMegaFX(true); playBeep("tick"); }} style={{ padding: "5px 7px", borderRadius: 7, fontSize: 11, fontWeight: 800, background: "rgba(244,63,94,0.14)", border: "1px solid rgba(244,63,94,0.45)", color: "#fb7185", cursor: "pointer", display: "flex", alignItems: "center", gap: 3 }}>
             <LabIcon name="megafx" size={13} color="#fb7185" /> <span>FX</span>
           </button>
           <button
             onClick={function(){ if (props.onOpenPro) props.onOpenPro(); playBeep("tick"); }}
             style={{
-              padding: "5px 8px", borderRadius: 7, fontSize: 10, fontWeight: 900, cursor: "pointer",
+              padding: "5px 8px", borderRadius: 7, fontSize: 11, fontWeight: 900, cursor: "pointer",
               background: props.isPro ? "linear-gradient(135deg,rgba(0,230,118,0.22),rgba(56,189,248,0.18))" : "linear-gradient(135deg,rgba(251,191,36,0.2),rgba(245,158,11,0.16))",
               border: props.isPro ? "1px solid #00e676" : "1px solid #fbbf24",
               color: props.isPro ? "#00e676" : "#fbbf24",
@@ -10648,7 +10947,7 @@ function HeroReactionChamber(props) {
 
       {/* ── 2. QUICK-DISPENSE REAGENT DOCK ── */}
       <div style={{ padding: "8px 12px", background: "rgba(18,21,32,0.92)", borderBottom: "1px solid rgba(0,229,255,0.16)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6, fontSize: 10, letterSpacing: "0.06em", color: "rgba(255,255,255,0.6)", fontWeight: 700 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6, fontSize: 11, letterSpacing: "0.06em", color: "rgba(255,255,255,0.6)", fontWeight: 700 }}>
           <span style={{ display: "flex", alignItems: "center", gap: 4, color: "#00e5ff", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             <span>🧪</span>
             <span>{bench.length === 1 && guidedCompat ? ("MATCHES FOR " + bench[0].name.toUpperCase()) : "QUICK-DISPENSE DOCK"}</span>
@@ -10658,7 +10957,7 @@ function HeroReactionChamber(props) {
             title="Toggle Guided Compatibility Mode vs Free Mix"
             style={{
               flexShrink: 0, minHeight: 24, padding: "2px 8px", borderRadius: 999,
-              fontSize: 9.5, fontWeight: 900, cursor: "pointer", fontFamily: "inherit",
+              fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit",
               letterSpacing: "0.03em", whiteSpace: "nowrap",
               background: guidedCompat ? "rgba(0,230,118,0.16)" : "rgba(148,163,184,0.16)",
               border: "1px solid " + (guidedCompat ? "rgba(0,230,118,0.55)" : "rgba(148,163,184,0.38)"),
@@ -10709,7 +11008,7 @@ function HeroReactionChamber(props) {
                       position: "absolute", top: -5, right: -5, width: 18, height: 18, borderRadius: "50%",
                       background: "#ef4444", color: "#fff", border: "1.5px solid #fff",
                       display: "flex", alignItems: "center", justifyContent: "center",
-                      fontSize: 10, fontWeight: 900, cursor: "pointer",
+                      fontSize: 11, fontWeight: 900, cursor: "pointer",
                       boxShadow: "0 2px 6px rgba(0,0,0,0.6)", zIndex: 10, padding: 0
                     }}
                   >
@@ -10722,7 +11021,7 @@ function HeroReactionChamber(props) {
                   <span style={{
                     position: "absolute", top: -6, right: -4, zIndex: 9,
                     padding: "1px 5px", borderRadius: 999,
-                    fontSize: 7.5, fontWeight: 900, letterSpacing: "0.04em",
+                    fontSize: 11, fontWeight: 900, letterSpacing: "0.04em",
                     background: compatColor, color: "#04120a",
                     boxShadow: "0 0 8px " + compatColor
                   }}>
@@ -10731,7 +11030,7 @@ function HeroReactionChamber(props) {
                 )}
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 10, fontWeight: 800, color: isLocked ? "#64748b" : r.color }}>{r.name}</span>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: isLocked ? "#64748b" : r.color }}>{r.name}</span>
                   <span style={{ width: 6, height: 6, borderRadius: "50%", background: isCompat ? compatColor : isLocked ? "#475569" : r.color }}></span>
                 </div>
 
@@ -10741,7 +11040,7 @@ function HeroReactionChamber(props) {
                   ) : (
                     <div style={{ width: "100%", height: r.height, background: r.bg, borderRadius: 2 }}></div>
                   )}
-                  <span style={{ position: "absolute", inset: r.isMetal ? "auto 0 2px 0" : 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: r.isMetal ? 8 : 9, fontWeight: 800, color: r.isMetal ? "#94a3b8" : "#fff", textShadow: "0 0 4px #000" }}>{r.sub}</span>
+                  <span style={{ position: "absolute", inset: r.isMetal ? "auto 0 2px 0" : 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, color: r.isMetal ? "#94a3b8" : "#fff", textShadow: "0 0 4px #000" }}>{r.sub}</span>
                 </div>
 
                 <button
@@ -10766,7 +11065,7 @@ function HeroReactionChamber(props) {
                     border: isLoaded ? "1px solid #ef4444" : isCompat ? ("1px solid " + compatColor) : isLocked ? "1px solid rgba(148,163,184,0.2)" : ("1px solid " + r.color + "66"),
                     borderRadius: 4,
                     color: isLoaded ? "#f87171" : isCompat ? compatColor : isLocked ? "#64748b" : r.color,
-                    fontSize: 9, fontWeight: 800, cursor: isLocked ? "not-allowed" : "pointer",
+                    fontSize: 11, fontWeight: 800, cursor: isLocked ? "not-allowed" : "pointer",
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 3
                   }}
                 >
@@ -10781,14 +11080,14 @@ function HeroReactionChamber(props) {
 
       {/* Active Bench Reagent Tray (Showing currently picked reagents with prominent ✕ buttons) */}
       {bench.length === 0 && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "6px 12px", background: "rgba(56,189,248,0.05)", borderBottom: "1px dashed rgba(56,189,248,0.18)", fontSize: 10, color: "#94a3b8" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "6px 12px", background: "rgba(56,189,248,0.05)", borderBottom: "1px dashed rgba(56,189,248,0.18)", fontSize: 11, color: "#94a3b8" }}>
           <span>🧪</span>
           <span>Vessel empty — tap <strong style={{ color: "#38bdf8" }}>ARM</strong> on 2 reagents above to mix</span>
         </div>
       )}
       {bench.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 10, padding: "8px 14px", background: "rgba(0,229,255,0.08)", borderBottom: "1px solid rgba(0,229,255,0.2)" }}>
-          <span style={{ fontSize: 10, fontWeight: 800, color: "rgba(255,255,255,0.6)", letterSpacing: "0.06em" }}>IN VESSEL:</span>
+          <span style={{ fontSize: 11, fontWeight: 800, color: "rgba(255,255,255,0.6)", letterSpacing: "0.06em" }}>IN VESSEL:</span>
           {bench.map(function(item) {
             return (
               <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, background: item.color + "22", border: "1.5px solid " + item.color, borderRadius: 20, padding: "4px 10px 4px 8px", boxShadow: "0 0 10px " + item.color + "44" }}>
@@ -10814,7 +11113,7 @@ function HeroReactionChamber(props) {
             onClick={function(){ clearAll(); playTick(); }}
             style={{
               padding: "4px 10px", borderRadius: 16, background: "rgba(255,255,255,0.08)",
-              border: "1px solid rgba(255,255,255,0.25)", color: "#e2e8f0", fontSize: 10,
+              border: "1px solid rgba(255,255,255,0.25)", color: "#e2e8f0", fontSize: 11,
               fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", gap: 4
             }}
           >
@@ -10825,7 +11124,7 @@ function HeroReactionChamber(props) {
       )}
 
       {/* ── 3. EPIC 75% REACTION CHAMBER (THE HERO EXPERIENCE + LABCRAFT VFX) ── */}
-      <div style={{ position: "relative", width: "100%", minHeight: 445, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", overflow: "hidden", padding: "10px 8px 6px" }}>
+      <div style={{ position: "relative", width: "100%", minHeight: 445, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-start", overflow: "hidden", padding: "0 8px 6px" }}>
         
         {/* Dynamic Atmospheric Back-Glow */}
         <div style={{ position: "absolute", inset: 0, background: ambientBg, transition: "background 0.6s ease-out", pointerEvents: "none" }} />
@@ -10837,13 +11136,14 @@ function HeroReactionChamber(props) {
           isBoiling={isBoiling}
           isExothermic={isExothermic}
           isGasReaction={isGasReaction}
-          isPouring={dropKey > 0 && bench.length > 0}
-          pourPulse={bench.length > 0}
+          leftId={bench[0] && bench[0].id}
+          rightId={bench[1] && bench[1].id}
+          surfaceY={lcBeakerY(fluidMl)}
+          foams={!!rxNow && (rxNow.anim === "foam_erupt" || rxNow.anim === "elephant_foam")}
           benchCount={bench.length}
-          leftColor={(bench[0] && bench[0].color) || "#38bdf8"}
-          rightColor={(bench[1] && bench[1].color) || "#a855f7"}
-          fluidColor={fluidColor}
-          smokeColorHex={isNO2 ? "#f97316" : isPurpleVapor ? "#c084fc" : isFlaming ? "#fbbf24" : "#38bdf8"}
+          leftColor={bench[0] ? (LC_SOLUTION_COLORS[bench[0].id] || LC_SOLID_COLORS[bench[0].id] || LC_WATER) : LC_WATER}
+          rightColor={bench[1] ? (LC_SOLUTION_COLORS[bench[1].id] || LC_SOLID_COLORS[bench[1].id] || LC_WATER) : LC_WATER}
+          smokeColorHex={isNO2 ? "#a8430f" : isPurpleVapor ? "#a855f7" : "#cfd6dc"}
           running={running}
         />
 
@@ -10855,18 +11155,18 @@ function HeroReactionChamber(props) {
               position: "absolute", top: 18, left: -10, width: 112, height: 24,
               transform: "rotate(26deg)",
               borderRadius: "12px 4px 4px 12px",
-              border: "1.5px solid rgba(125,211,252,0.65)",
-              background: "linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(56,189,248,0.14), rgba(15,23,42,0.55))",
-              boxShadow: "0 0 18px rgba(56,189,248,0.4)",
+              border: "1.4px solid rgba(232,244,250,0.62)",
+              background: "linear-gradient(to bottom, rgba(255,255,255,0.34), rgba(255,255,255,0.05) 32%, rgba(255,255,255,0.03) 70%, rgba(255,255,255,0.16))",
+              boxShadow: "0 5px 12px rgba(0,0,0,0.45)",
               overflow: "hidden",
               display: "flex", alignItems: "center", justifyContent: "flex-end", paddingRight: 6
             }}>
-              <div style={{ width: "68%", height: "72%", borderRadius: 8, background: "linear-gradient(90deg, transparent, " + ((bench[0] && bench[0].color) || "#38bdf8") + ")", opacity: 0.85 }} />
+              <div key={bench[0] ? bench[0].id : "none"} style={{ width: "68%", height: "72%", borderRadius: 8, transformOrigin: "100% 50%", animation: bench[0] ? "tubeDrain 1.3s ease-in both" : "none", background: bench[0] ? (LC_SOLUTION_COLORS[bench[0].id] || LC_SOLID_COLORS[bench[0].id] || LC_WATER) : "transparent", opacity: 0.72 }} />
             </div>
             {bench[0] && (
               <div style={{ position: "absolute", top: 64, left: 6, background: "rgba(9,13,24,0.94)", border: "1px solid " + (bench[0].color || "#38bdf8"), borderRadius: 10, padding: "4px 10px", textAlign: "center" }}>
                 <div style={{ fontSize: 11, fontWeight: 900, color: "#fff" }}>{bench[0].sym || bench[0].name}</div>
-                <div style={{ fontSize: 8, color: bench[0].color || "#7dd3fc", fontWeight: 700 }}>({bench[0].name})</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700 }}>{bench[0].tag}</div>
               </div>
             )}
           </div>
@@ -10877,281 +11177,98 @@ function HeroReactionChamber(props) {
               position: "absolute", top: 18, right: -10, width: 112, height: 24,
               transform: "rotate(-26deg)",
               borderRadius: "4px 12px 12px 4px",
-              border: "1.5px solid rgba(192,132,252,0.65)",
-              background: "linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(168,85,247,0.14), rgba(15,23,42,0.55))",
-              boxShadow: "0 0 18px rgba(168,85,247,0.4)",
+              border: "1.4px solid rgba(232,244,250,0.62)",
+              background: "linear-gradient(to bottom, rgba(255,255,255,0.34), rgba(255,255,255,0.05) 32%, rgba(255,255,255,0.03) 70%, rgba(255,255,255,0.16))",
+              boxShadow: "0 5px 12px rgba(0,0,0,0.45)",
               overflow: "hidden",
               display: "flex", alignItems: "center", justifyContent: "flex-start", paddingLeft: 6
             }}>
-              <div style={{ width: "68%", height: "72%", borderRadius: 8, background: "linear-gradient(-90deg, transparent, " + ((bench[1] && bench[1].color) || "#a855f7") + ")", opacity: 0.85 }} />
+              <div key={bench[1] ? bench[1].id : "none"} style={{ width: "68%", height: "72%", borderRadius: 8, transformOrigin: "0 50%", animation: bench[1] ? "tubeDrain 1.3s ease-in both" : "none", background: bench[1] ? (LC_SOLUTION_COLORS[bench[1].id] || LC_SOLID_COLORS[bench[1].id] || LC_WATER) : "transparent", opacity: 0.72 }} />
             </div>
             {bench[1] && (
               <div style={{ position: "absolute", top: 64, right: 6, background: "rgba(9,13,24,0.94)", border: "1px solid " + (bench[1].color || "#a855f7"), borderRadius: 10, padding: "4px 10px", textAlign: "center" }}>
                 <div style={{ fontSize: 11, fontWeight: 900, color: "#fff" }}>{bench[1].sym || bench[1].name}</div>
-                <div style={{ fontSize: 8, color: bench[1].color || "#d8b4fe", fontWeight: 700 }}>({bench[1].name})</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700 }}>{bench[1].tag}</div>
               </div>
             )}
           </div>
         </div>
 
         {/* Non-Overlapping Tactical Telemetry Strip (Zero collision with beaker sensors on mobile) */}
-        <div style={{ position: "relative", zIndex: 32, width: "100%", maxWidth: 380, display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5, padding: "0 6px", marginTop: 4, marginBottom: 4, pointerEvents: "none" }}>
+        <div style={{ position: "relative", zIndex: 32, width: "100%", maxWidth: 380, display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5, padding: "0 6px", marginTop: 6, marginBottom: 4, order: 5, pointerEvents: "none" }}>
           <div style={{ background: "rgba(11,14,24,0.92)", border: "1px solid rgba(245,158,11,0.4)", borderRadius: 8, padding: "4px 5px", textAlign: "center" }}>
-            <div style={{ fontSize: 7.5, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>TYPE</div>
-            <div style={{ fontSize: 9.5, fontWeight: 900, color: enthalpyBadge === "EXOTHERMIC" ? "#fbbf24" : enthalpyBadge === "ENDOTHERMIC" ? "#38bdf8" : "#00e676", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>TYPE</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: enthalpyBadge === "EXOTHERMIC" ? "#fbbf24" : enthalpyBadge === "ENDOTHERMIC" ? "#38bdf8" : "#00e676", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {enthalpyBadge === "NOMINAL" ? "Ready" : (enthalpyBadge === "EXOTHERMIC" ? "EXO" : enthalpyBadge === "ENDOTHERMIC" ? "ENDO" : enthalpyBadge)}
             </div>
           </div>
 
           <div style={{ background: "rgba(11,14,24,0.92)", border: "1px solid rgba(0,229,255,0.4)", borderRadius: 8, padding: "4px 5px", textAlign: "center" }}>
-            <div style={{ fontSize: 7.5, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>PRESSURE</div>
-            <div style={{ fontSize: 9.5, fontWeight: 900, color: "#e2e8f0", whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>PRESSURE</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: "#e2e8f0", whiteSpace: "nowrap" }}>
               {pressure} atm
             </div>
           </div>
 
           <div style={{ background: "rgba(11,14,24,0.92)", border: "1px solid rgba(249,115,22,0.45)", borderRadius: 8, padding: "4px 5px", textAlign: "center" }}>
-            <div style={{ fontSize: 7.5, color: "#fdba74", fontWeight: 700, whiteSpace: "nowrap" }}>ΔH HEAT</div>
-            <div style={{ fontSize: 9.5, fontWeight: 900, color: result && result.temp === "exo" ? "#fbbf24" : "#38bdf8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <div style={{ fontSize: 11, color: "#fdba74", fontWeight: 700, whiteSpace: "nowrap" }}>ΔH HEAT</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: result && result.temp === "exo" ? "#fbbf24" : "#38bdf8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {enthalpyText}
             </div>
           </div>
 
           <div style={{ background: "rgba(11,14,24,0.92)", border: "1px solid rgba(56,189,248,0.42)", borderRadius: 8, padding: "4px 5px", textAlign: "center" }}>
-            <div style={{ fontSize: 7.5, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>TEMP</div>
-            <div style={{ fontSize: 9.5, fontWeight: 900, color: currentTemp > 65 ? "#fb923c" : "#38bdf8", whiteSpace: "nowrap" }}>
+            <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700, whiteSpace: "nowrap" }}>TEMP</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: currentTemp > 65 ? "#fb923c" : "#38bdf8", whiteSpace: "nowrap" }}>
               {currentTemp.toFixed(1)}°C
             </div>
           </div>
         </div>
 
-        {/* Overhead Suspended Precision Micro-Pipette / Dropper Mechanism */}
+        {/* Glass dropper with rubber bulb */}
         <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", zIndex: 25, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none" }}>
-          {/* Metallic Micrometer Collar */}
-          <div style={{ width: 22, height: 26, background: "linear-gradient(to right,#334155,#64748b,#334155)", border: "1px solid rgba(255,255,255,0.25)", borderRadius: "3px 3px 0 0", boxShadow: "0 2px 8px rgba(0,0,0,0.5)", display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <div style={{ width: "100%", height: 3, background: "#00e5ff", marginTop: 2 }}></div>
-            <span style={{ fontSize: 7, fontWeight: 800, color: "#000", background: "rgba(255,255,255,0.7)", padding: "1px 2px", borderRadius: 2, marginTop: 4 }}>0.05ml</span>
-          </div>
-          {/* Borosilicate Glass Tip */}
-          <div style={{ width: 7, height: 28, background: "linear-gradient(to right,rgba(255,255,255,0.4),rgba(0,229,255,0.3),rgba(255,255,255,0.2))", border: "1px solid rgba(255,255,255,0.5)", borderRadius: "0 0 4px 4px", position: "relative", display: "flex", justifyContent: "center" }}>
-            <div style={{ width: 2.5, height: "100%", background: fluidColor, boxShadow: "0 0 6px " + fluidColor }}></div>
-            {/* Falling Droplet Keyframe Animation */}
-            <div key={dropKey} style={{ position: "absolute", bottom: -6, width: 7, height: 9, borderRadius: "50%", background: fluidColor, boxShadow: "0 0 10px " + fluidColor, animation: dropKey > 0 ? "dropFall 0.75s cubic-bezier(0.55, 0.055, 0.675, 0.19)" : "none", opacity: dropKey > 0 ? 1 : 0 }}></div>
-          </div>
+          <div style={{ width: 17, height: 25, background: "linear-gradient(to right,#4a1414,#b5443c 35%,#571717)", borderRadius: "10px 10px 4px 4px" }} />
+          <div style={{ width: 8, height: 34, background: "linear-gradient(to right,rgba(255,255,255,0.55),rgba(255,255,255,0.08) 40%,rgba(255,255,255,0.35))", border: "1px solid rgba(235,246,252,0.6)", borderTop: "none", clipPath: "polygon(0 0,100% 0,100% 70%,68% 100%,32% 100%,0 70%)" }} />
+          <div key={dropKey} style={{ width: 5, height: 7, borderRadius: "50% 50% 50% 50% / 65% 65% 35% 35%", background: look.liquid, animation: dropKey > 0 ? "dropFall 0.75s cubic-bezier(0.55, 0.055, 0.675, 0.19) both" : "none", opacity: dropKey > 0 ? undefined : 0 }} />
         </div>
 
-        {/* ── MAIN 500ml PYREX BOROSILICATE BEAKER ASSEMBLY ── */}
-        <div style={{ position: "relative", width: 256, height: 330, marginTop: 20, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", zIndex: 10 }}>
-          
-          {/* Outer Glass Beaker Vessel */}
-          <div style={{ position: "relative", width: "100%", height: 300, borderRadius: "0 0 28px 28px", borderLeft: "2.5px solid rgba(255,255,255,0.35)", borderRight: "2.5px solid rgba(255,255,255,0.35)", borderBottom: "3px solid rgba(255,255,255,0.4)", background: "linear-gradient(to bottom,rgba(255,255,255,0.07),rgba(15,23,42,0.58) 50%,rgba(6,10,20,0.86))", boxShadow: "0 10px 28px rgba(0,0,0,0.72), inset 0 0 20px rgba(255,255,255,0.06)", overflow: "hidden" }}>
-            
-            {/* Glass Pour Spout Flange (Left Top) */}
-            <div style={{ position: "absolute", top: -2, left: 0, width: 22, height: 10, borderTop: "2px solid rgba(255,255,255,0.5)", borderLeft: "2px solid rgba(255,255,255,0.5)", transform: "skewX(-35deg)", borderRadius: "3px 0 0 0", pointerEvents: "none" }} />
-            
-            {/* Beaker Rim Highlight */}
-            <div style={{ position: "absolute", top: 0, insetInline: 0, height: 4, background: "linear-gradient(to right,transparent,rgba(255,255,255,0.6) 50%,transparent)", pointerEvents: "none" }} />
-            
-            {/* Glass Refraction Glares (Vertical Highlights) */}
-            <div style={{ position: "absolute", top: 0, left: 8, width: 8, height: "100%", background: "linear-gradient(to right,rgba(255,255,255,0.22),transparent)", pointerEvents: "none" }} />
-            <div style={{ position: "absolute", top: 0, right: 10, width: 4, height: "100%", background: "linear-gradient(to right,rgba(255,255,255,0.14),transparent)", pointerEvents: "none" }} />
-
-            {/* Frosted Volume Graduation Lines */}
-            <div style={{ position: "absolute", top: 28, left: 12, zIndex: 20, display: "flex", flexDirection: "column", gap: 30, fontSize: 9, color: "rgba(255,255,255,0.55)", pointerEvents: "none", fontWeight: 700 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{ width: 14, height: 1.5, background: "rgba(255,255,255,0.65)" }}></span>
-                <span>500 ml</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{ width: 10, height: 1.2, background: "rgba(255,255,255,0.45)" }}></span>
-                <span>400 ml</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{ width: 14, height: 1.5, background: "rgba(255,255,255,0.65)" }}></span>
-                <span>250 ml</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={{ width: 10, height: 1.2, background: "rgba(255,255,255,0.45)" }}></span>
-                <span>100 ml</span>
-              </div>
-              <div style={{ fontSize: 7, color: "rgba(255,255,255,0.35)", letterSpacing: "0.1em", paddingLeft: 18, marginTop: 4 }}>
-                PYREX® // BORO 3.3
-              </div>
-            </div>
-
-            {/* Concentric Droplet Impact Surface Ripples */}
-            <div style={{ position: "absolute", top: 76, left: "50%", transform: "translateX(-50%)", width: 50, height: 16, zIndex: 20, pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <span key={"r1-" + dropKey} style={{ position: "absolute", width: "100%", height: "100%", borderRadius: "50%", border: "1.5px solid rgba(0,229,255,0.8)", animation: "rippleExpand 2.2s infinite cubic-bezier(0, 0.2, 0.8, 1)" }}></span>
-              <span key={"r2-" + dropKey} style={{ position: "absolute", width: "100%", height: "100%", borderRadius: "50%", border: "1.5px solid rgba(5,231,119,0.7)", animation: "rippleExpand 2.2s infinite 0.6s cubic-bezier(0, 0.2, 0.8, 1)" }}></span>
-            </div>
-
-                        {/* ── REALISTIC BILLOWING SMOKE & VAPOR PLUMES (5 Volumetric Layers) ── */}
-            {isSmoking && (
-              <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", width: 160, height: 160, pointerEvents: "none", zIndex: 35 }}>
-                <div style={{ position: "absolute", bottom: 15, left: "34%", width: 56, height: 56, borderRadius: "50%", background: smokeGrad, animation: "smokeBillow1 2.2s infinite ease-out" }} />
-                <div style={{ position: "absolute", bottom: 18, left: "44%", width: 52, height: 52, borderRadius: "50%", background: smokeGrad, animation: "smokeBillow2 2.5s infinite 0.6s ease-out" }} />
-              </div>
-            )}
-
-            {/* ── THERMAL STEAM SHIMMER HAZE ── */}
-            {isBoiling && (
-              <div style={{ position: "absolute", top: 30, left: "50%", transform: "translateX(-50%)", width: 140, height: 100, pointerEvents: "none", zIndex: 34 }}>
-                <div style={{ width: "100%", height: 36, background: "radial-gradient(ellipse at center, rgba(255,255,255,0.38), transparent 72%)", borderRadius: "50%", animation: "steamHaze 1.8s infinite linear" }} />
-              </div>
-            )}
-
-            {/* ── FIERY PLASMA FLAMES & FLYING SPARKS (Violent & Combustion Reactions) ── */}
-            {isFlaming && (
-              <div style={{ position: "absolute", top: 35, left: "50%", transform: "translateX(-50%)", width: 120, height: 120, pointerEvents: "none", zIndex: 36 }}>
-                <div style={{ position: "absolute", bottom: 10, left: "30%", width: 34, height: 56, borderRadius: "50% 50% 20% 20%", background: "linear-gradient(to top,#ff1744,#ff9100,#ffea00)", boxShadow: "0 0 28px #ff3d00", animation: "fireLeap 0.52s infinite ease-out" }} />
-                <div style={{ position: "absolute", bottom: 10, left: "44%", width: 26, height: 46, borderRadius: "50% 50% 20% 20%", background: "linear-gradient(to top,#ff9100,#ffff00,#ffffff)", boxShadow: "0 0 20px #ffea00", animation: "fireLeap 0.4s infinite 0.16s ease-out" }} />
-                <div style={{ position: "absolute", bottom: 10, left: "54%", width: 22, height: 38, borderRadius: "50% 50% 20% 20%", background: "linear-gradient(to top,#ff1744,#ff5252,#ffe57f)", boxShadow: "0 0 16px #ff1744", animation: "fireLeap 0.46s infinite 0.28s ease-out" }} />
-                {/* Emitting Sparks */}
-                <div style={{ position: "absolute", bottom: 15, left: "38%", width: 4.5, height: 4.5, borderRadius: "50%", background: "#fff", boxShadow: "0 0 10px #ffea00", animation: "sparkFly1 0.65s infinite linear" }} />
-                <div style={{ position: "absolute", bottom: 15, left: "55%", width: 4, height: 4, borderRadius: "50%", background: "#ffea00", boxShadow: "0 0 10px #ff9100", animation: "sparkFly2 0.75s infinite 0.15s linear" }} />
-                <div style={{ position: "absolute", bottom: 15, left: "46%", width: 4.5, height: 4.5, borderRadius: "50%", background: "#fff", boxShadow: "0 0 10px #fff", animation: "sparkFly3 0.6s infinite 0.3s linear" }} />
-                <div style={{ position: "absolute", bottom: 18, left: "32%", width: 3.5, height: 3.5, borderRadius: "50%", background: "#ff6d00", boxShadow: "0 0 8px #ff6d00", animation: "sparkFly1 0.7s infinite 0.4s linear" }} />
-              </div>
-            )}
-
-            {/* DYNAMIC TURBULENT FLUID INSIDE */}
-            <div style={{ position: "absolute", bottom: 0, insetInline: 0, height: fluidHeight, transition: "height 0.6s ease, filter 0.4s ease", overflow: "hidden", display: "flex", flexDirection: "column", justifyContent: "flex-end", filter: sodiumFlash ? "brightness(1.6) saturate(2)" : "none" }}>
-              
-              {/* Dynamic Swirling Meniscus Surface */}
-              <div style={{ width: "100%", height: 24, marginBottom: -12, background: "linear-gradient(to right," + fluidColor + ",#05e777," + fluidColor + ")", opacity: 0.92, borderRadius: "50%", boxShadow: "0 0 20px " + fluidColor, zIndex: 10, animation: "meniscusSwirl 3.2s infinite ease-in-out" }} />
-              
-              {/* Deep Turbulent Body */}
-              <div style={{ position: "relative", width: "100%", height: "100%", background: "linear-gradient(to bottom," + fluidColor + "99," + fluidColor + "cc,#051522fa)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                
-                {/* Convection Current Glow Ribbons */}
-                <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at 50% 70%," + fluidColor + "66 0%,rgba(5,231,119,0.3) 45%,transparent 80%)", mixBlendMode: "screen", pointerEvents: "none" }} />
-                
-                {/* Animated 3D Vortex Whirlpool Funnel */}
-                {stirRpm > 0 && (
-                  <div style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 60, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none", opacity: vortexScale, animation: "vortexVibration 0.35s infinite linear" }}>
-                    <div style={{ width: 50, height: 14, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.5)", background: "rgba(255,255,255,0.25)" }}></div>
-                    <div style={{ width: 36, height: 60, background: "linear-gradient(to bottom,rgba(255,255,255,0.4),rgba(0,229,255,0.25),transparent)", clipPath: "polygon(0 0, 100% 0, 65% 100%, 35% 100%)", marginTop: -6 }}></div>
-                    <div style={{ width: 14, height: 80, background: "linear-gradient(to bottom,rgba(0,229,255,0.35),transparent)", marginTop: -4, filter: "blur(2px)" }}></div>
-                  </div>
-                )}
-
-                {/* Micro-effervescence Reaction Bubbles */}
-                <div style={{ position: "absolute", bottom: 14, left: 45, width: 6, height: 6, borderRadius: "50%", background: "rgba(255,255,255,0.9)", boxShadow: "0 0 6px #fff", animation: "bubbleRise1 1.8s infinite ease-in" }}></div>
-                <div style={{ position: "absolute", bottom: 20, left: 90, width: 5, height: 5, borderRadius: "50%", background: "rgba(195,245,255,0.9)", boxShadow: "0 0 6px #00e5ff", animation: "bubbleRise2 1.4s infinite 0.3s ease-in" }}></div>
-                <div style={{ position: "absolute", bottom: 18, right: 55, width: 7, height: 7, borderRadius: "50%", background: "rgba(255,255,255,0.9)", boxShadow: "0 0 6px #fff", animation: "bubbleRise3 2.1s infinite 0.7s ease-in" }}></div>
-                {(running || burnerState === "roar") && (
-                  <g>
-                    <div style={{ position: "absolute", bottom: 10, left: 130, width: 6, height: 6, borderRadius: "50%", background: "#fff", animation: "bubbleRise1 1.2s infinite 0.2s ease-in" }}></div>
-                    <div style={{ position: "absolute", bottom: 16, right: 90, width: 5, height: 5, borderRadius: "50%", background: "#00e5ff", animation: "bubbleRise2 1.1s infinite 0.5s ease-in" }}></div>
-                  </g>
-                )}
-
-                {/* Submerged Spinning White Teflon Magnetic Stir Bar */}
-                <div style={{ position: "absolute", bottom: 14, width: 38, height: 9, borderRadius: 5, background: "linear-gradient(to bottom,#ffffff,#e2e8f0 70%,#94a3b8)", border: "1px solid #64748b", boxShadow: "0 0 14px rgba(255,255,255,0.9)", animation: stirDuration > 0 ? "stirSpin " + stirDuration + "s infinite linear" : "none" }}></div>
-              </div>
-            </div>
-
-            {/* ── SUBMERGED HARDWARE PROBE 1: Digital PT-100 Temp Sensor ── */}
-            <div style={{ position: "absolute", top: 10, right: 24, zIndex: 30, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none" }}>
-              <div style={{ width: 5, height: 55, background: "linear-gradient(to right,#94a3b8,#e2e8f0,#64748b)", borderRadius: "2px 2px 0 0" }}></div>
-              <div style={{ width: 7, height: 95, background: "linear-gradient(to bottom,#cbd5e1,#ef4444 60%,#b91c1c)", borderRadius: "0 0 5px 5px", boxShadow: "0 0 14px rgba(239,68,68,0.9)", display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: 3 }}>
-                <span style={{ width: 3, height: 3, borderRadius: "50%", background: "#fde047" }}></span>
-              </div>
-              {/* Floating PT-100 HUD Readout Badge */}
-              <div style={{ position: "absolute", top: -2, right: 14, background: "rgba(11,14,24,0.95)", border: "1px solid rgba(239,68,68,0.85)", borderRadius: 6, padding: "4px 7px", whiteSpace: "nowrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 8, color: "#f87171", fontWeight: 800 }}>
-                  <span>🌡️</span> PT-100
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#fff", lineHeight: 1.1, fontFamily: "inherit" }}>
-                  {currentTemp.toFixed(1)}°C
-                </div>
-                <div style={{ fontSize: 7, color: "#fca5a5", fontWeight: 700, letterSpacing: "0.04em" }}>
-                  {tempStatus}
-                </div>
-              </div>
-            </div>
-
-            {/* ── SUBMERGED HARDWARE PROBE 2: Submerged Glass pH Sensor Electrode ── */}
-            <div style={{ position: "absolute", top: 10, left: 24, zIndex: 30, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none" }}>
-              <div style={{ width: 6, height: 80, background: "linear-gradient(to right,rgba(147,197,253,0.4),rgba(207,250,254,0.6),rgba(96,165,250,0.4))", borderLeft: "1px solid rgba(165,243,252,0.5)", borderRight: "1px solid rgba(165,243,252,0.5)" }}></div>
-              <div style={{ width: 13, height: 15, marginTop: -2, borderRadius: "50%", background: "linear-gradient(135deg,#67e8f9,#3b82f6,#4338ca)", boxShadow: "0 0 14px #00e5ff", border: "1px solid rgba(255,255,255,0.7)" }}></div>
-              {/* Floating pH Sensor HUD Badge */}
-              <div style={{ position: "absolute", top: 32, left: 14, background: "rgba(11,14,24,0.95)", border: "1px solid " + phColor, borderRadius: 6, padding: "4px 7px", whiteSpace: "nowrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 8, color: phColor, fontWeight: 800 }}>
-                  <span>🧪</span> pH SENSOR
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: phColor, lineHeight: 1.1, fontFamily: "inherit" }}>
-                  pH {currentPH.toFixed(1)}
-                </div>
-                <div style={{ fontSize: 7, color: phColor, fontWeight: 700, letterSpacing: "0.04em" }}>
-                  {phStatus}
-                </div>
-              </div>
-            </div>
-
+        {/* ── BEAKER, TRIPOD AND BURNER ── */}
+        <div style={{ position: "relative", width: "100%", maxWidth: 420, marginTop: 84, display: "flex", flexDirection: "column", alignItems: "center", zIndex: 10 }}>
+          <div style={{ width: "min(220px, calc(100% - 140px))", filter: sodiumFlash ? "brightness(1.6)" : "none", position: "relative" }}>
+            <RealisticBeaker look={look} ml={fluidMl} stirRpm={stirRpm} stirDuration={stirDuration} temp={currentTemp} settled={done} />
           </div>
 
-          {/* ── DYNAMIC REACTION EFFECT LIVE ALERT PILL ── */}
+          {/* Sensor readouts sit beside the glass, never on top of the liquid */}
+          <div style={{ position: "absolute", top: 74, left: 0, width: 66, textAlign: "center", pointerEvents: "none" }}>
+            <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700 }}>pH meter</div>
+            <div className="tabular-nums" style={{ fontSize: 17, fontWeight: 900, color: phColor, lineHeight: 1.2 }}>{currentPH.toFixed(1)}</div>
+            <div style={{ fontSize: 11, color: "#cbd5e1", fontWeight: 700, lineHeight: 1.2 }}>{phStatus}</div>
+          </div>
+          <div style={{ position: "absolute", top: 74, right: 0, width: 66, textAlign: "center", pointerEvents: "none" }}>
+            <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 700 }}>Temp</div>
+            <div className="tabular-nums" style={{ fontSize: 17, fontWeight: 900, color: currentTemp > 65 ? "#fb923c" : "#e2e8f0", lineHeight: 1.2 }}>{currentTemp.toFixed(0)}°C</div>
+            <div style={{ fontSize: 11, color: "#cbd5e1", fontWeight: 700, lineHeight: 1.2 }}>{tempStatus}</div>
+          </div>
+
+          <div style={{ width: "min(260px, calc(100% - 100px))", marginTop: -1 }}>
+            <div style={{ position: "absolute", left: -8, right: -8, height: 34, marginTop: "clamp(48px, 17vw, 68px)", background: "linear-gradient(to bottom,#39424c,#20272f 12%,#12171d)", borderTop: "1px solid rgba(200,214,226,0.35)" }} />
+            <div style={{ position: "relative" }}>
+            <RealisticBurner state={burnerState} />
+            </div>
+          </div>
+
           {reactionEffectNotice && (
-            <div style={{ position: "relative", zIndex: 38, marginTop: 4, marginBottom: 2, display: "flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 16, background: reactionEffectNotice.bg, border: "1px solid " + reactionEffectNotice.color, boxShadow: "0 0 16px " + reactionEffectNotice.color + "66", animation: "pulse 1.2s infinite alternate" }}>
+            <div style={{ position: "relative", zIndex: 38, marginTop: 6, marginBottom: 2, display: "flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 16, background: reactionEffectNotice.bg, border: "1px solid " + reactionEffectNotice.color }}>
               <span style={{ fontSize: 13 }}>{reactionEffectNotice.icon}</span>
-              <span style={{ fontSize: 9, fontWeight: 900, color: reactionEffectNotice.color, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+              <span style={{ fontSize: 11, fontWeight: 800, color: reactionEffectNotice.color }}>
                 {reactionEffectNotice.text}
               </span>
             </div>
           )}
 
-          {/* TRIPOD CERAMIC WIRE GAUZE PLATFORM (Under Beaker) */}
-          <div style={{ position: "relative", width: 280, height: 16, marginTop: -2, display: "flex", flexDirection: "column", alignItems: "center", zIndex: 10 }}>
-            {/* Ceramic Heat Distribution Disc */}
-            <div style={{ width: 190, height: 6, background: "linear-gradient(to right,#334155,#cbd5e1,#334155)", border: "1px solid #64748b", borderRadius: 2, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <div style={{ width: 95, height: 3, background: burnerState !== "off" ? "rgba(251,191,36,0.9)" : "rgba(255,255,255,0.2)", borderRadius: 2, filter: "blur(1px)" }}></div>
-            </div>
-            {/* Cast Iron Gauze Rim & Tripod Feet */}
-            <div style={{ width: 250, height: 4, background: "#1e293b", borderLeft: "4px solid #475569", borderRight: "4px solid #475569", display: "flex", justifyContent: "space-between", padding: "0 12px" }}>
-              <span style={{ width: 5, height: 8, background: "#475569", borderRadius: "0 0 2px 2px" }}></span>
-              <span style={{ width: 5, height: 8, background: "#475569", borderRadius: "0 0 2px 2px" }}></span>
-            </div>
-          </div>
-
-          {/* UNDER-BEAKER TECLU / BUNSEN BURNER */}
-          <div style={{ position: "relative", width: "100%", height: 75, marginTop: -2, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-start", zIndex: 5 }}>
-            {/* Heat Shimmer Haze */}
-            {burnerState !== "off" && (
-              <div style={{ position: "absolute", top: -8, width: 110, height: 18, background: "linear-gradient(to top,rgba(0,229,255,0.25),transparent)", filter: "blur(6px)", pointerEvents: "none", animation: "heatShimmer 1.4s infinite linear" }}></div>
-            )}
-            
-            {/* Roaring Dual-Cone Plasma Flame */}
-            {burnerState !== "off" && (
-              <div style={{ position: "relative", width: 44, height: burnerState === "roar" ? 50 : 32, display: "flex", alignItems: "flex-end", justifyContent: "center", pointerEvents: "none", animation: "flameRoar 0.14s infinite alternate ease-in-out" }}>
-                {/* Outer Violet Sheath */}
-                <div style={{ position: "absolute", bottom: 0, width: 30, height: burnerState === "roar" ? 50 : 32, background: "linear-gradient(to top,#4338ca,#00e5ff,transparent)", borderRadius: "50% 50% 0 0", filter: "blur(2px)", opacity: 0.9 }}></div>
-                {/* Inner Super-Hot Blue/White Core Cone */}
-                <div style={{ width: 14, height: burnerState === "roar" ? 28 : 18, background: "linear-gradient(to top,#ffffff,#cffafe,#00e5ff)", borderRadius: "50% 50% 0 0", boxShadow: "0 0 20px #00e5ff", zIndex: 10 }}></div>
-              </div>
-            )}
-
-            {/* Brass Gas Chimney & Collar */}
-            <div style={{ width: 16, height: 20, background: "linear-gradient(to right,#b45309,#f59e0b,#b45309)", borderLeft: "1px solid #78350f", borderRight: "1px solid #78350f", borderRadius: "2px 2px 0 0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 6px rgba(0,0,0,0.6)" }}>
-              <div style={{ width: "100%", height: 2, background: "#0f172a" }}></div>
-              <div style={{ display: "flex", gap: 2, marginTop: 3 }}>
-                <span style={{ width: 2.5, height: 2.5, borderRadius: "50%", background: "#000" }}></span>
-                <span style={{ width: 2.5, height: 2.5, borderRadius: "50%", background: "#000" }}></span>
-              </div>
-            </div>
-
-            {/* Burner Cast Base & Gas Status Indicator */}
-            <div style={{ width: 68, height: 8, background: "linear-gradient(to bottom,#334155,#0f172a)", borderRadius: "4px 4px 0 0", borderTop: "1px solid #64748b", display: "flex", alignItems: "center", justifyContent: "center", gap: 4, marginTop: -1 }}>
-              <span style={{ fontSize: 7, fontWeight: 900, color: burnerState !== "off" ? "#00e5ff" : "#64748b", letterSpacing: "0.08em" }}>
-                {burnerState !== "off" ? "GAS ON" : "GAS OFF"}
-              </span>
-              <span style={{ width: 5, height: 5, borderRadius: "50%", background: burnerState !== "off" ? "#00e5ff" : "#475569", boxShadow: burnerState !== "off" ? "0 0 6px #00e5ff" : "none" }}></span>
-            </div>
-          </div>
-
           {/* Glowing LabCraft Live Equation Pill */}
           {(rxnEq || bench.length > 0) && (
-            <div style={{ marginTop: 4, marginBottom: 2, padding: "6px 14px", borderRadius: 16, background: "rgba(8,14,28,0.94)", border: "1.5px solid rgba(0,229,255,0.65)", maxWidth: "96%", textAlign: "center" }}>
+            <div style={{ position: "relative", marginTop: 10, marginBottom: 2, padding: "6px 14px", borderRadius: 16, background: "rgba(8,14,28,0.94)", border: "1.5px solid rgba(0,229,255,0.65)", maxWidth: "96%", textAlign: "center" }}>
               <span style={{ fontSize: 12, fontWeight: 900, color: "#f8fafc", letterSpacing: "0.03em" }}>
                 {rxnEq ? rxnEq : bench.map(function(b){ return b.sym || b.name; }).join(" + ") + " → ?"}
               </span>
@@ -11171,8 +11288,8 @@ function HeroReactionChamber(props) {
           <button onClick={handleSqueezeDropper} style={{ position: "relative", overflow: "hidden", background: "linear-gradient(135deg,rgba(0,229,255,0.18),rgba(5,231,119,0.14))", border: "1.5px solid #00e5ff", borderRadius: 8, padding: "8px 10px", display: "flex", alignItems: "center", gap: 8, cursor: "pointer", boxShadow: "0 0 16px rgba(0,229,255,0.25)" }}>
             <span style={{ fontSize: 20 }}>💧</span>
             <div style={{ textAlign: "left" }}>
-              <div style={{ fontSize: 11, fontWeight: 900, color: "#00e5ff", letterSpacing: "0.04em" }}>SQUEEZE DROPPER</div>
-              <div style={{ fontSize: 8, color: "#94a3b8", fontWeight: 600 }}>INJECT REAGENT (+0.5ml)</div>
+              <div style={{ fontSize: 11, fontWeight: 900, color: "#00e5ff", whiteSpace: "nowrap" }}>ADD DROPS</div>
+              <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600 }}>Inject +0.5 ml</div>
             </div>
           </button>
 
@@ -11181,36 +11298,36 @@ function HeroReactionChamber(props) {
             <span style={{ fontSize: 20 }}>💥</span>
             <div style={{ textAlign: "left" }}>
               <div style={{ fontSize: 11, fontWeight: 900, color: "#f87171", letterSpacing: "0.04em" }}>DROP SODIUM</div>
-              <div style={{ fontSize: 8, color: "#fca5a5", fontWeight: 700 }}>HAZARD // EXOTHERM</div>
+              <div style={{ fontSize: 11, color: "#fca5a5", fontWeight: 700 }}>Exothermic!</div>
             </div>
           </button>
         </div>
 
         {/* Row 2: Flame & Stirrer Sliders / Modifiers */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, background: "rgba(11,14,24,0.75)", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.08)" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 8, background: "rgba(11,14,24,0.75)", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.08)" }}>
           {/* Bunsen 3-State Toggle */}
           <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingRight: 6, borderRight: "1px solid rgba(255,255,255,0.08)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 9, fontWeight: 700, color: "#94a3b8" }}>
-              <span>🔥 BURNER</span>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>
+              <span style={{ whiteSpace: "nowrap" }}>🔥 BURNER</span>
               <span style={{ color: burnerState === "roar" ? "#00e5ff" : burnerState === "low" ? "#fbbf24" : "#94a3b8", fontWeight: 800 }}>
-                {burnerState === "roar" ? "ROARING 800°C" : burnerState === "low" ? "LOW 350°C" : "OFF (25°C)"}
+                {burnerState === "roar" ? "800°C" : burnerState === "low" ? "350°C" : "25°C"}
               </span>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 3, background: "rgba(0,0,0,0.5)", padding: 2, borderRadius: 6 }}>
-              <button onClick={function(){ handleBurnerChange("off"); }} style={{ padding: "4px 0", fontSize: 9, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "off" ? "#334155" : "transparent", color: burnerState === "off" ? "#fff" : "#94a3b8" }}>OFF</button>
-              <button onClick={function(){ handleBurnerChange("low"); }} style={{ padding: "4px 0", fontSize: 9, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "low" ? "#f59e0b" : "transparent", color: burnerState === "low" ? "#000" : "#94a3b8" }}>LOW</button>
-              <button data-tour-id="tour-burner-roar" onClick={function(){ handleBurnerChange("roar"); }} style={{ padding: "4px 0", fontSize: 9, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "roar" ? "#00e5ff" : "transparent", color: burnerState === "roar" ? "#000" : "#94a3b8", boxShadow: burnerState === "roar" ? "0 0 8px #00e5ff" : "none" }}>ROAR</button>
+              <button onClick={function(){ handleBurnerChange("off"); }} style={{ padding: "4px 0", fontSize: 11, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "off" ? "#334155" : "transparent", color: burnerState === "off" ? "#fff" : "#94a3b8" }}>OFF</button>
+              <button onClick={function(){ handleBurnerChange("low"); }} style={{ padding: "4px 0", fontSize: 11, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "low" ? "#f59e0b" : "transparent", color: burnerState === "low" ? "#000" : "#94a3b8" }}>LOW</button>
+              <button data-tour-id="tour-burner-roar" onClick={function(){ handleBurnerChange("roar"); }} style={{ padding: "4px 0", fontSize: 11, fontWeight: 800, borderRadius: 4, border: "none", cursor: "pointer", background: burnerState === "roar" ? "#00e5ff" : "transparent", color: burnerState === "roar" ? "#000" : "#94a3b8", boxShadow: burnerState === "roar" ? "0 0 8px #00e5ff" : "none" }}>ROAR</button>
             </div>
           </div>
 
           {/* Stirrer Slider & Dark Room Toggle */}
           <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingLeft: 6 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 9, fontWeight: 700, color: "#94a3b8" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>
               <span>🌀 STIRRER</span>
               <span style={{ color: "#a855f7", fontWeight: 800 }}>{stirRpm} RPM</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="range" min="0" max="1200" step="50" value={stirRpm} onChange={function(e){ setStirRpm(parseInt(e.target.value, 10)); }} style={{ flex: 1, accentColor: "#00e5ff", cursor: "pointer" }} />
+              <input type="range" min="0" max="1200" step="50" value={stirRpm} onChange={function(e){ setStirRpm(parseInt(e.target.value, 10)); }} style={{ flex: 1, minWidth: 0, accentColor: "#00e5ff", cursor: "pointer" }} />
               <button onClick={function(){ setIsDarkRoom(!isDarkRoom); playBeep("tick"); }} title="Toggle Dark Room / Luminol Glow" style={{ padding: "3px 6px", borderRadius: 4, fontSize: 11, background: isDarkRoom ? "rgba(5,231,119,0.3)" : "rgba(255,255,255,0.08)", border: "1px solid " + (isDarkRoom ? "#05e777" : "rgba(255,255,255,0.2)"), color: isDarkRoom ? "#05e777" : "#cbd5e1", cursor: "pointer" }}>
                 {isDarkRoom ? "💡" : "🌙"}
               </button>
@@ -11256,7 +11373,7 @@ function HeroReactionChamber(props) {
         {/* Collapsible Full Reagents Shelf Toggle */}
         <button
           onClick={function(){ setShowFullInventory(!showFullInventory); playTick(); }}
-          style={{ padding: "6px", background: "rgba(255,255,255,0.03)", border: "1px dashed rgba(0,229,255,0.3)", borderRadius: 6, color: "#00e5ff", fontSize: 10, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+          style={{ padding: "6px", background: "rgba(255,255,255,0.03)", border: "1px dashed rgba(0,229,255,0.3)", borderRadius: 6, color: "#00e5ff", fontSize: 11, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
         >
           <span>{showFullInventory ? "▲ HIDE FULL INVENTORY" : ("▼ EXPAND ALL " + ITEMS.length + " CHEMICALS" + (bench.length === 1 && guidedCompat ? (" (" + compatCount + " MATCHES)") : ""))}</span>
         </button>
@@ -11266,9 +11383,9 @@ function HeroReactionChamber(props) {
       {showFullInventory && (
         <div style={{ margin: "6px 12px", padding: 10, background: "rgba(11,14,24,0.9)", border: "1px solid rgba(0,229,255,0.2)", borderRadius: 10 }}>
           {bench.length === 1 && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7, fontSize: 10, color: guidedCompat ? "#00e676" : "#94a3b8", fontWeight: 800 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7, fontSize: 11, color: guidedCompat ? "#00e676" : "#94a3b8", fontWeight: 800 }}>
               <span>{guidedCompat ? ("✨ " + compatCount + " compatible partner" + (compatCount === 1 ? "" : "s") + " sorted to top") : "Free Mix: all chemicals unlocked"}</span>
-              <button onClick={toggleGuidedCompat} style={{ background: "transparent", border: "none", color: "#38bdf8", fontSize: 10, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
+              <button onClick={toggleGuidedCompat} style={{ background: "transparent", border: "none", color: "#38bdf8", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
                 {guidedCompat ? "Unlock All" : "Enable Guided"}
               </button>
             </div>
@@ -11310,15 +11427,15 @@ function HeroReactionChamber(props) {
                   }}
                 >
                   {onB && (
-                    <span style={{ position: "absolute", top: 2, right: 2, width: 14, height: 14, borderRadius: "50%", background: "#ef4444", color: "#fff", fontSize: 9, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 4px #ef4444" }}>✕</span>
+                    <span style={{ position: "absolute", top: 2, right: 2, width: 14, height: 14, borderRadius: "50%", background: "#ef4444", color: "#fff", fontSize: 11, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 4px #ef4444" }}>✕</span>
                   )}
                   {isCompat && (
-                    <span style={{ position: "absolute", top: 2, right: 2, fontSize: 9, lineHeight: 1 }}>{compatInfo.needsHeat ? "🔥" : "✨"}</span>
+                    <span style={{ position: "absolute", top: 2, right: 2, fontSize: 11, lineHeight: 1 }}>{compatInfo.needsHeat ? "🔥" : "✨"}</span>
                   )}
                   <span style={{ fontSize: 16 }}>{item.icon}</span>
-                  <span style={{ fontSize: 10, fontWeight: 800, color: onB ? "#fca5a5" : isLocked ? "#64748b" : item.color }}>{item.name}</span>
-                  {onB && <span style={{ fontSize: 7, fontWeight: 900, color: "#f87171" }}>✕ REMOVE</span>}
-                  {isCompat && <span style={{ fontSize: 7, fontWeight: 900, color: compatColor }}>{compatInfo.needsHeat ? "NEEDS HEAT" : "REACTS"}</span>}
+                  <span style={{ fontSize: 11, fontWeight: 800, color: onB ? "#fca5a5" : isLocked ? "#64748b" : item.color }}>{item.name}</span>
+                  {onB && <span style={{ fontSize: 11, fontWeight: 900, color: "#f87171" }}>✕ REMOVE</span>}
+                  {isCompat && <span style={{ fontSize: 11, fontWeight: 900, color: compatColor }}>{compatInfo.needsHeat ? "NEEDS HEAT" : "REACTS"}</span>}
                 </button>
               );
             })}
@@ -11581,7 +11698,7 @@ const REAL_LIFE_RXNS = [
   {
     id:"fitkari_water", r:["muddy_water","alum"], mode:"craft",
     name:"Fitkari (Alum) Water Purification", nameHi:"फिटकरी से गंदा पानी साफ करना",
-    eq:"Al³⁺ + 3H₂O → Al(OH)₃↓ (Coagulates Clay Particles)",
+    eq:"Al³⁺ + 3H₂O → Al(OH)₃↓ + 3H⁺ (Coagulates Clay Particles)",
     category:"Water Treatment", anim:"clean_clear", color:"#7dd3fc", pH:6.4, tempDelta:0,
     explain:"Alum releases positively charged Al³⁺ ions that neutralize negatively charged mud particles, clumping them to settle at the bottom!",
     explainHi:"फिटकरी के Al³⁺ आयन मिट्टी के कणों को आपस में चिपकाकर भारी कर देते हैं, जिससे गंदगी नीचे बैठ जाती है और ऊपर का पानी साफ हो जाता है!",
@@ -11705,6 +11822,44 @@ function findRealLifeReaction(benchList, isHeated, electrodesOn) {
   return { match: null, hint: null };
 }
 
+/* How each 3D Lab item really looks: c colour, d colour strength, t cloudiness.
+   kind: liquid (default), powder (a heap until a liquid is added) or solid (stays a solid piece). */
+const REAL_LIFE_LOOKS = {
+  lemon:{ c:"#e9e08a", d:0.35, t:0.45 }, vinegar:{ c:"#f3e6b0", d:0.14, t:0 },
+  baking_soda:{ c:"#f4f5f6", d:0.1, t:0.25, kind:"powder" }, milk:{ c:"#f7f4ea", d:1, t:1 },
+  haldi:{ c:"#e39a05", d:1, t:0.55 }, cabbage:{ c:"#6b1f9e", d:0.95, t:0.05 },
+  tea:{ c:"#6a2c08", d:0.95, t:0.04 }, sugar:{ c:"#f6efdc", d:0.1, t:0 },
+  yeast:{ c:"#c9ab7c", d:0.8, t:0.85 }, oil:{ c:"#e8b21c", d:0.7, t:0 },
+  nacl:{ c:"#f8fafc", d:0.06, t:0.03, kind:"powder" }, bleach:{ c:"#edf2c4", d:0.2, t:0 },
+  hcl:{ c:"#dfeaf0", d:0.08, t:0 }, nh3:{ c:"#8fd0ea", d:0.4, t:0 },
+  dish_soap:{ c:"#f06aa8", d:0.55, t:0.08 }, antacid:{ c:"#f8fafc", d:0.3, t:0.7, kind:"powder" },
+  alum:{ c:"#e8eef2", d:0.05, t:0.02, kind:"solid" }, muddy_water:{ c:"#7a5230", d:1, t:0.82 },
+  h2o:{ c:"#cfe6ef", d:0.1, t:0 }, h2o2:{ c:"#d6e8f0", d:0.08, t:0 },
+  ki:{ c:"#f0ead0", d:0.1, t:0 }, naoh:{ c:"#dce8ee", d:0.08, t:0.02 },
+  nh4cl:{ c:"#f8fafc", d:0.06, t:0.04, kind:"powder" }, i2:{ c:"#7a2d06", d:0.95, t:0 },
+  phenol:{ c:"#e6edf0", d:0.07, t:0.02 }, cuso4:{ c:"#45aeea", d:0.8, t:0 },
+  caco3:{ c:"#eceae4", d:0.05, t:0.04, kind:"solid" }, h2so4:{ c:"#dfe8ec", d:0.08, t:0 },
+  al:{ c:"#c9d0d6", kind:"solid" }, cu:{ c:"#c8693a", kind:"solid" },
+  zn:{ c:"#a9b3bb", kind:"solid" }, fe:{ c:"#8a4a22", kind:"solid" }
+};
+
+/* The same for the finished mixtures */
+const REAL_LIFE_RESULT_LOOKS = {
+  haldi_base:{ c:"#a8170c", d:1, t:0.45 }, haldi_reversal:{ c:"#eeb20a", d:1, t:0.5 },
+  haldi_adulteration:{ c:"#e6a80c", d:1, t:0.45 }, cabbage_acid:{ c:"#dc1f55", d:0.9, t:0.04 },
+  cabbage_base:{ c:"#0d8f70", d:0.9, t:0.08 }, milk_starch:{ c:"#15173c", d:1, t:0.92 },
+  milk_paneer:{ c:"#d9d98a", d:0.45, t:0.22 }, tea_lemon:{ c:"#d8801a", d:0.75, t:0.03 },
+  nimbu_soda:{ c:"#efeab4", d:0.3, t:0.35 }, kitchen_volcano:{ c:"#f0a9ca", d:0.6, t:0.6 },
+  yeast_ferment:{ c:"#d3b684", d:0.85, t:0.85 }, bleach_hcl_danger:{ c:"#d8e27e", d:0.45, t:0.05 },
+  bleach_nh3_danger:{ c:"#e2ebb2", d:0.3, t:0.12 }, bleach_vinegar_danger:{ c:"#e0e89a", d:0.35, t:0.05 },
+  drain_cleaner_3:{ c:"#a7b0b6", d:0.5, t:0.5 }, stomach_antacid:{ c:"#dce9ef", d:0.1, t:0.06 },
+  rust_removal:{ c:"#b0601f", d:0.6, t:0.15 }, soap_making:{ c:"#efe6cd", d:0.9, t:0.95 },
+  fitkari_water:{ c:"#d3e8ee", d:0.12, t:0.02 }, cold_pack:{ c:"#d6e9f2", d:0.1, t:0.03 },
+  elephant_3part:{ c:"#efdf9e", d:0.7, t:0.6 }, titration_3part:{ c:"#e3ebef", d:0.08, t:0 },
+  electrolysis_brine:{ c:"#d6e8ef", d:0.1, t:0.04 }, lemon_battery:{ c:"#e9e08a", d:0.35, t:0.42 },
+  copper_plating:{ c:"#45aeea", d:0.75, t:0 }, acid_rain_marble:{ c:"#e6e8e6", d:0.25, t:0.4 }
+};
+
 /* ═══ THREE.JS INTERACTIVE 3D REAL LAB STAGE ═══ */
 function ThreeRealLabStage(props) {
   var bench = props.bench || [];
@@ -11715,8 +11870,6 @@ function ThreeRealLabStage(props) {
   var heatLevel = props.heatLevel || 0; // 0=off, 1=low, 2=roar
   var stirRpm = props.stirRpm || 0;
   var electrodesOn = !!props.electrodesOn;
-  var pourTick = props.pourTick || 0;
-  var pourColor = props.pourColor || "#38bdf8";
   var isLight = props.T && props.T.isLight;
 
   var containerRef = useRef(null);
@@ -11735,17 +11888,18 @@ function ThreeRealLabStage(props) {
     heatLevel: heatLevel,
     stirRpm: stirRpm,
     electrodesOn: electrodesOn,
+    tempC: props.tempC,
     isLight: isLight,
     quality: quality
   };
 
   var camCtrlRef = useRef({
     theta: 0.32,
-    phi: 1.12,
-    radius: 6.4,
+    phi: 1.32,
+    radius: 6.9,
     targetTheta: 0.32,
-    targetPhi: 1.12,
-    targetRadius: 6.4,
+    targetPhi: 1.32,
+    targetRadius: 6.9,
     dragging: false,
     axisLocked: null,
     startX: 0,
@@ -11754,23 +11908,24 @@ function ThreeRealLabStage(props) {
     lastY: 0
   });
 
-  var pourAnimRef = useRef({ active: false, startTime: 0, color: "#38bdf8" });
-  var prevPourTickRef = useRef(pourTick);
+  // Items still to be poured; the stage adds them to the beaker one after another
+  var pourAnimRef = useRef({ queue: [], startTime: 0 });
+  var prevBenchRef = useRef([]);
   useEffect(function() {
-    if (pourTick !== prevPourTickRef.current) {
-      prevPourTickRef.current = pourTick;
-      pourAnimRef.current = {
-        active: true,
-        startTime: performance.now(),
-        color: pourColor || "#38bdf8"
-      };
-    }
-  }, [pourTick, pourColor]);
+    var before = prevBenchRef.current;
+    var ids = bench.map(function(b) { return b.id; });
+    prevBenchRef.current = ids;
+    var pa = pourAnimRef.current;
+    var first = pa.queue[0];
+    pa.queue = pa.queue.filter(function(b) { return ids.indexOf(b.id) !== -1; })
+      .concat(bench.filter(function(b) { return before.indexOf(b.id) === -1; }));
+    if (pa.queue[0] !== first) pa.startTime = 0;
+  }, [bench]);
 
   function resetCamera() {
     camCtrlRef.current.targetTheta = 0.32;
-    camCtrlRef.current.targetPhi = 1.12;
-    camCtrlRef.current.targetRadius = 6.4;
+    camCtrlRef.current.targetPhi = 1.32;
+    camCtrlRef.current.targetRadius = 6.9;
   }
 
   function zoomCamera(delta) {
@@ -11800,11 +11955,11 @@ function ThreeRealLabStage(props) {
     }
 
     var appliedQuality = stateRef.current.quality === "eco" ? "eco" : "hd";
-    var targetPR = appliedQuality === "eco" ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    var targetPR = appliedQuality === "eco" ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(targetPR);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.05;
 
     var contextLost = false;
     function onContextLost(e) {
@@ -11842,479 +11997,605 @@ function ThreeRealLabStage(props) {
     }
     window.addEventListener("resize", syncSize);
 
-    // ── LIGHTING ──
-    var ambientLight = new THREE.AmbientLight(0xdbeafe, 0.72);
-    scene.add(ambientLight);
+    // Colours are authored in sRGB; the renderer works in linear light
+    function lin(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
+    var ownTextures = [];
+    function canvasTex(w, h, draw, srgb) {
+      var c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      draw(c.getContext("2d"), w, h);
+      var tx = new THREE.CanvasTexture(c);
+      if (srgb) tx.encoding = THREE.sRGBEncoding;
+      tx.anisotropy = 4;
+      ownTextures.push(tx);
+      return tx;
+    }
 
-    var keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-    keyLight.position.set(4.5, 8.0, 5.0);
+    // ── STUDIO ENVIRONMENT: gives glass and metal something real to reflect ──
+    var envScene = new THREE.Scene();
+    function envPanel(w, h, x, y, z, power, tint) {
+      var m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false });
+      m.color.copy(lin(tint || "#ffffff")).multiplyScalar(power);
+      var p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+      p.position.set(x, y, z);
+      p.lookAt(0, 0, 0);
+      envScene.add(p);
+    }
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 16), new THREE.MeshBasicMaterial({ color: lin("#46525f"), side: THREE.BackSide, toneMapped: false })));
+    envPanel(4.4, 6.5, -8, 5, 7, 9, "#f4f9ff");
+    envPanel(8, 5, 0, 11, 0, 2.4);
+    envPanel(1.1, 8, 10, 3, 4, 7, "#fff1dc");
+    envPanel(6, 3, 3, 4, -11, 2.4, "#e6f0fa");
+    envPanel(30, 30, 0, -9, 0, 0.12);
+    var pmrem = new THREE.PMREMGenerator(renderer);
+    var envTarget = pmrem.fromScene(envScene, 0.01);
+    pmrem.dispose();
+    envScene.traverse(function(o) { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } });
+    scene.environment = envTarget.texture;
+
+    // ── LIGHTING: one main window light with shadows, a cool back light ──
+    var keyLight = new THREE.DirectionalLight(0xfff6ea, 1.6);
+    keyLight.position.set(-4.2, 7.5, 4.4);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    keyLight.castShadow = appliedQuality === "hd";
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.left = -3.4; keyLight.shadow.camera.right = 3.4;
+    keyLight.shadow.camera.top = 3.4; keyLight.shadow.camera.bottom = -3.4;
+    keyLight.shadow.camera.near = 2; keyLight.shadow.camera.far = 18;
+    keyLight.shadow.bias = -0.0008;
+    keyLight.shadow.normalBias = 0.03;
+    keyLight.shadow.radius = 5;
     scene.add(keyLight);
-
-    var rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
-    rimLight.position.set(-5.0, 4.0, -4.0);
+    var rimLight = new THREE.DirectionalLight(0xbfdcff, 0.55);
+    rimLight.position.set(5, 4, -5);
     scene.add(rimLight);
-
-    var rxnPointLight = new THREE.PointLight(0x00e5ff, 0.0, 9);
-    rxnPointLight.position.set(0, 1.2, 0.5);
-    scene.add(rxnPointLight);
-
-    var burnerLight = new THREE.PointLight(0xff7b00, 0.0, 5);
-    burnerLight.position.set(0, -0.5, 0);
+    var burnerLight = new THREE.PointLight(0xff7b00, 0, 4.5, 2);
+    burnerLight.position.set(0, -0.75, 0.25);
     scene.add(burnerLight);
 
-    // ── LAB BENCH & TRIPOD STAND ──
+    // ── WORKTOP: speckled lab epoxy that fades into the backdrop ──
+    var TABLE_Y = -1.78;
     var benchGroup = new THREE.Group();
     scene.add(benchGroup);
-
-    var tableGeo = new THREE.CylinderGeometry(3.8, 4.0, 0.28, 48);
-    var tableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.25 });
-    var tableMesh = new THREE.Mesh(tableGeo, tableMat);
-    tableMesh.position.y = -1.65;
+    var tableTex = canvasTex(512, 512, function(g, w, h) {
+      g.fillStyle = "#8d949b"; g.fillRect(0, 0, w, h);
+      for (var i = 0; i < 5200; i++) {
+        var v = Math.random();
+        g.fillStyle = v < 0.5 ? "rgba(60,66,74,0.32)" : v < 0.9 ? "rgba(170,178,186,0.28)" : "rgba(235,240,245,0.4)";
+        var s = 0.6 + Math.random() * 1.6;
+        g.fillRect(Math.random() * w, Math.random() * h, s, s);
+      }
+    }, true);
+    tableTex.wrapS = tableTex.wrapT = THREE.RepeatWrapping;
+    tableTex.repeat.set(3, 3);
+    var tableFade = canvasTex(256, 256, function(g) {
+      var gr = g.createRadialGradient(128, 128, 30, 128, 128, 127);
+      gr.addColorStop(0, "#fff"); gr.addColorStop(0.45, "#e2e2e2"); gr.addColorStop(1, "#000");
+      g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    });
+    // The fade uses its own unrepeated UVs, so it is baked into vertex-independent alpha
+    var tableMat = new THREE.MeshStandardMaterial({ map: tableTex, roughness: 0.34, metalness: 0, transparent: true, envMapIntensity: 0.55 });
+    tableMat.onBeforeCompile = function(sh) {
+      sh.uniforms.uFade = { value: tableFade };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vFadeUv;").replace("#include <uv_vertex>", "#include <uv_vertex>\nvFadeUv = uv;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D uFade;\nvarying vec2 vFadeUv;").replace("#include <alphamap_fragment>", "diffuseColor.a *= texture2D(uFade, vFadeUv).r;");
+    };
+    var tableMesh = new THREE.Mesh(new THREE.PlaneGeometry(15, 15), tableMat);
+    tableMesh.rotation.x = -Math.PI / 2;
+    tableMesh.position.y = TABLE_Y;
+    tableMesh.receiveShadow = true;
+    tableMesh.renderOrder = -3;
     benchGroup.add(tableMesh);
 
-    var tableRimGeo = new THREE.TorusGeometry(3.8, 0.025, 12, 64);
-    var tableRimMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.45 });
-    var tableRim = new THREE.Mesh(tableRimGeo, tableRimMat);
-    tableRim.rotation.x = Math.PI / 2;
-    tableRim.position.y = -1.51;
-    benchGroup.add(tableRim);
+    var softDotTex = canvasTex(128, 128, function(g) {
+      var gr = g.createRadialGradient(64, 64, 2, 64, 64, 63);
+      gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.4, "rgba(255,255,255,0.5)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    });
+    function floorSpot(size, color, blending, x, z, order) {
+      var m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: softDotTex, color: color, transparent: true, opacity: 0, blending: blending, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, TABLE_Y + 0.004 * order, z);
+      m.renderOrder = order - 3;
+      benchGroup.add(m);
+      return m;
+    }
+    // Contact shade under the stand, coloured light that passed through the liquid, burner glow
+    floorSpot(3.4, 0x000000, THREE.NormalBlending, 0.1, 0, 1).material.opacity = 0.5;
+    var causticSpot = floorSpot(2.5, 0xffffff, THREE.AdditiveBlending, 1.15, -1.1, 2);
+    var burnerSpot = floorSpot(3, 0xff9a3c, THREE.AdditiveBlending, 0, 0, 2);
 
-    // Metallic Tripod + Wire Gauze Ring
-    var metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.85 });
-    var gauzeRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.04, 12, 36), metalMat);
-    gauzeRing.rotation.x = Math.PI / 2;
-    gauzeRing.position.y = -0.35;
-    benchGroup.add(gauzeRing);
+    // ── TRIPOD, GAUZE AND BUNSEN BURNER ──
+    function addTo(group, geo, mat, x, y, z, noShadow) {
+      var m = new THREE.Mesh(geo, mat);
+      m.position.set(x || 0, y || 0, z || 0);
+      if (!noShadow) { m.castShadow = true; m.receiveShadow = true; }
+      group.add(m);
+      return m;
+    }
+    var upAxis = new THREE.Vector3(0, 1, 0);
+    function rodBetween(group, a, b, r, mat) {
+      var d = new THREE.Vector3().subVectors(b, a);
+      var m = addTo(group, new THREE.CylinderGeometry(r, r, d.length(), 14), mat);
+      m.position.copy(a).addScaledVector(d, 0.5);
+      m.quaternion.setFromUnitVectors(upAxis, d.normalize());
+      return m;
+    }
+    var steelMat = new THREE.MeshStandardMaterial({ color: lin("#8e979f"), roughness: 0.36, metalness: 0.95 });
+    var chromeMat = new THREE.MeshStandardMaterial({ color: lin("#d5dade"), roughness: 0.16, metalness: 1 });
+    var brassMat = new THREE.MeshStandardMaterial({ color: lin("#c99a3f"), roughness: 0.28, metalness: 1 });
+    var ironMat = new THREE.MeshStandardMaterial({ color: lin("#39424b"), roughness: 0.55, metalness: 0.6 });
 
-    var gauzeMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.93, 0.93, 0.03, 32),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7, metalness: 0.6, wireframe: true })
-    );
-    gauzeMesh.position.y = -0.35;
-    benchGroup.add(gauzeMesh);
-
+    addTo(benchGroup, new THREE.TorusGeometry(0.97, 0.042, 14, 56), steelMat, 0, -0.42, 0).rotation.x = Math.PI / 2;
     for (var li = 0; li < 3; li++) {
-      var ang = (li * Math.PI * 2) / 3 + 0.4;
-      var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 1.28, 12), metalMat);
-      leg.position.set(Math.cos(ang) * 0.96, -0.95, Math.sin(ang) * 0.96);
-      leg.rotation.z = Math.cos(ang) * 0.12;
-      leg.rotation.x = -Math.sin(ang) * 0.12;
-      benchGroup.add(leg);
+      var ang = (li * Math.PI * 2) / 3 + 0.5;
+      rodBetween(benchGroup, new THREE.Vector3(Math.cos(ang) * 0.97, -0.42, Math.sin(ang) * 0.97), new THREE.Vector3(Math.cos(ang) * 1.2, TABLE_Y, Math.sin(ang) * 1.2), 0.036, steelMat);
     }
+    var gauzeTex = canvasTex(512, 512, function(g) {
+      g.clearRect(0, 0, 512, 512);
+      for (var k = 4; k < 512; k += 13) {
+        g.fillStyle = "#aab3bb"; g.fillRect(k, 0, 4, 512);
+        g.fillStyle = "#87919a"; g.fillRect(0, k, 512, 4);
+      }
+      var gr = g.createRadialGradient(256, 256, 40, 256, 256, 160);
+      gr.addColorStop(0, "#7b776e"); gr.addColorStop(0.86, "#6b675f"); gr.addColorStop(1, "rgba(107,103,95,0)");
+      g.fillStyle = gr; g.beginPath(); g.arc(256, 256, 160, 0, 7); g.fill();
+    }, true);
+    var gauzeMat = new THREE.MeshStandardMaterial({ map: gauzeTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.35, emissive: lin("#ff5a14"), emissiveMap: softDotTex, emissiveIntensity: 0 });
+    var gauzeMesh = addTo(benchGroup, new THREE.PlaneGeometry(1.94, 1.94), gauzeMat, 0, -0.365, 0);
+    gauzeMesh.rotation.x = -Math.PI / 2;
 
-    // ── BUNSEN BURNER & DUAL CONE 3D FLAME ──
-    var burnerBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.42, 0.14, 24),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.7 })
-    );
-    burnerBase.position.y = -1.44;
-    benchGroup.add(burnerBase);
+    addTo(benchGroup, new THREE.CylinderGeometry(0.36, 0.45, 0.1, 40), ironMat, 0, TABLE_Y + 0.05, 0);
+    addTo(benchGroup, new THREE.CylinderGeometry(0.13, 0.33, 0.1, 40), ironMat, 0, TABLE_Y + 0.15, 0);
+    addTo(benchGroup, new THREE.CylinderGeometry(0.1, 0.1, 0.46, 28), chromeMat, 0, -1.4, 0);
+    addTo(benchGroup, new THREE.CylinderGeometry(0.15, 0.15, 0.16, 28), brassMat, 0, -1.44, 0);
+    addTo(benchGroup, new THREE.CylinderGeometry(0.045, 0.045, 0.02, 16), new THREE.MeshBasicMaterial({ color: 0x05070a }), 0, -1.44, 0.146, true).rotation.x = Math.PI / 2;
+    addTo(benchGroup, new THREE.TorusGeometry(0.1, 0.018, 10, 28), chromeMat, 0, -1.17, 0).rotation.x = Math.PI / 2;
+    function cable(group, pts, r, mat) {
+      return addTo(group, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(function(p) { return new THREE.Vector3(p[0], p[1], p[2]); })), 48, r, 9), mat);
+    }
+    cable(benchGroup, [[0.1, -1.58, 0], [0.45, -1.62, 0.1], [0.9, -1.71, 0.45], [1.7, -1.725, 0.3], [2.6, -1.725, 1.2], [4.4, -1.725, 1.1]], 0.055,
+      new THREE.MeshStandardMaterial({ color: lin("#b4532a"), roughness: 0.62, metalness: 0 }));
 
-    var burnerTube = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.13, 0.65, 20),
-      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.88 })
-    );
-    burnerTube.position.y = -1.08;
-    benchGroup.add(burnerTube);
+    // Flame: wavering shell, brightest at its edge as in a real gas flame
+    var flameUniforms = { uTime: { value: 0 }, uBlue: { value: 0 }, uPower: { value: 0 } };
+    function makeFlame(inner) {
+      var pts = [];
+      for (var fi = 0; fi <= 22; fi++) {
+        var fu = fi / 22;
+        pts.push(new THREE.Vector2(Math.max(0.001, inner ? 0.075 * (1 - fu) : (0.095 + 0.05 * Math.sin(fu * 2.4)) * Math.pow(1 - fu, 0.55)), fu));
+      }
+      var m = new THREE.Mesh(new THREE.LatheGeometry(pts, 26), new THREE.ShaderMaterial({
+        uniforms: flameUniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+        vertexShader: `uniform float uTime,uBlue; varying float vH; varying vec3 vN,vP;
+          void main(){ vH=position.y; vec3 p=position; float w=vH*vH*mix(.075,.03,uBlue);
+            p.x+=sin(uTime*13.-vH*7.)*w+sin(uTime*23.+vH*11.)*w*.4; p.z+=cos(uTime*11.-vH*6.)*w;
+            p.y*=mix(.95+.07*sin(uTime*9.)+.04*sin(uTime*21.),1.+.02*sin(uTime*31.),uBlue);
+            vec4 mv=modelViewMatrix*vec4(p,1.); vP=mv.xyz; vN=normalMatrix*normal; gl_Position=projectionMatrix*mv; }`,
+        fragmentShader: `uniform float uBlue,uPower; varying float vH; varying vec3 vN,vP;
+          void main(){ float e=1.-abs(dot(normalize(vN),normalize(vP)));
+            ${inner ? `vec3 c=mix(vec3(1.,.62,.2),vec3(.35,.85,1.),uBlue); float a=(.2+.5*e)*(1.-smoothstep(.55,1.,vH))*mix(.18,.75,uBlue);`
+                    : `vec3 y=mix(vec3(.12,.25,1.),mix(vec3(1.,.72,.22),vec3(1.,.36,.06),vH),smoothstep(.02,.24,vH)); vec3 b=mix(vec3(.08,.2,1.),vec3(.22,.32,1.),vH);
+                       vec3 c=mix(y,b,uBlue); float a=mix((.40-.26*e)*smoothstep(0.,.2,vH)+.12,.07+.5*e*e,uBlue)*(1.-smoothstep(.35,1.,vH));`}
+            gl_FragColor=vec4(c,a*uPower);
+            #include <encodings_fragment>
+          }`
+      }));
+      m.position.y = -1.17;
+      m.renderOrder = 1;
+      m.frustumCulled = false;
+      benchGroup.add(m);
+      return m;
+    }
+    var outerFlame = makeFlame(false);
+    var innerFlame = makeFlame(true);
 
-    var flameGroup = new THREE.Group();
-    flameGroup.position.y = -0.74;
-    benchGroup.add(flameGroup);
-
-    var outerFlameMat = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.72 });
-    var outerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 18), outerFlameMat);
-    outerFlame.position.y = 0.26;
-    flameGroup.add(outerFlame);
-
-    var innerFlameMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.92 });
-    var innerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 16), innerFlameMat);
-    innerFlame.position.y = 0.16;
-    flameGroup.add(innerFlame);
-    flameGroup.visible = false;
-
-    // ── BOROSILICATE 3D BEAKER ──
+    // ── GLASS BEAKER: one closed profile, so the wall has real thickness ──
     var beakerGroup = new THREE.Group();
-    beakerGroup.position.y = -0.32; // sits cleanly on tripod gauze
+    beakerGroup.position.y = -0.35;
     scene.add(beakerGroup);
-
     var beakerHeight = 2.05;
-    var beakerRadius = 0.86;
-
-    var glassMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.22,
-      roughness: 0.08,
-      metalness: 0.15,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-
-    var beakerWall = new THREE.Mesh(
-      new THREE.CylinderGeometry(beakerRadius, beakerRadius * 0.95, beakerHeight, 40, 1, true),
-      glassMat
-    );
-    beakerWall.position.y = beakerHeight / 2;
-    beakerWall.renderOrder = 4;
-    beakerGroup.add(beakerWall);
-
-    var beakerBottom = new THREE.Mesh(
-      new THREE.CylinderGeometry(beakerRadius * 0.95, beakerRadius * 0.95, 0.06, 40),
-      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.38, roughness: 0.1, metalness: 0.2 })
-    );
-    beakerBottom.position.y = 0.03;
-    beakerGroup.add(beakerBottom);
-
-    var beakerRim = new THREE.Mesh(
-      new THREE.TorusGeometry(beakerRadius + 0.025, 0.035, 12, 48),
-      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.55, roughness: 0.05, metalness: 0.2 })
-    );
-    beakerRim.rotation.x = Math.PI / 2;
-    beakerRim.position.y = beakerHeight;
-    beakerGroup.add(beakerRim);
-
-    // Graduation ticks on front of beaker
-    var tickMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.65 });
-    for (var ti = 1; ti <= 4; ti++) {
-      var tickBar = new THREE.Mesh(new THREE.BoxGeometry(ti % 2 === 0 ? 0.22 : 0.12, 0.018, 0.015), tickMat);
-      tickBar.position.set(0, ti * 0.4, beakerRadius - 0.01);
-      beakerGroup.add(tickBar);
+    var LIQ_BASE = 0.065, LIQ_SPAN = 1.85, LIQ_R = 0.806;
+    var glassMats = [], scaleMats = [];
+    function glassMaterial(side, base, tint) {
+      var m = new THREE.MeshPhysicalMaterial({ color: lin(tint || "#dde5e4"), roughness: 0.03, metalness: 0, envMapIntensity: 0.5, transparent: true, depthWrite: false, side: side });
+      m.blending = THREE.CustomBlending;
+      m.blendSrc = THREE.OneFactor;
+      m.blendDst = THREE.OneMinusSrcAlphaFactor;
+      m.onBeforeCompile = function(sh) {
+        // Clear face-on, denser at the edges; reflections stay bright however clear the glass is
+        sh.fragmentShader = sh.fragmentShader.replace("#include <output_fragment>",
+          "float gEdge = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.6);\n" +
+          "float gA = " + base.toFixed(3) + " + gEdge * 0.26;\n" +
+          "gl_FragColor = vec4(diffuseColor.rgb * gA * 0.42 + reflectedLight.directSpecular * 0.55 + reflectedLight.indirectSpecular * 0.72, gA);");
+      };
+      m.customProgramCacheKey = function() { return "lcglass" + base; };
+      glassMats.push(m);
+      return m;
     }
+    function glassLathe(profile, spout) {
+      var g = new THREE.LatheGeometry(profile.map(function(p) { return new THREE.Vector2(p[0], p[1]); }), 72, Math.PI, Math.PI * 2);
+      if (spout) {
+        var pa = g.attributes.position;
+        for (var vi = 0; vi < pa.count; vi++) {
+          var vx = pa.getX(vi), vy = pa.getY(vi), vz = pa.getZ(vi);
+          var up = Math.max(0, (vy - (beakerHeight - 0.3)) / 0.3);
+          var da = Math.atan2(vx, vz) + Math.PI / 2;
+          if (up <= 0 || Math.abs(da) > 1) continue;
+          var push = Math.exp(-(da * da) / 0.045) * up * up * 0.17;
+          var rr = Math.sqrt(vx * vx + vz * vz) || 1;
+          pa.setXYZ(vi, vx * (1 + push / rr), vy + push * 0.12, vz * (1 + push / rr));
+        }
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    var bH = beakerHeight;
+    var beakerProfile = [[0.001, 0], [0.7, 0], [0.785, 0.022], [0.832, 0.075], [0.85, 0.16], [0.855, 1], [0.86, bH - 0.14], [0.878, bH - 0.05], [0.915, bH - 0.012], [0.925, bH + 0.012], [0.912, bH + 0.03], [0.885, bH + 0.018], [0.848, bH - 0.05], [0.822, bH - 0.14], [0.815, 1], [0.812, 0.18], [0.79, 0.1], [0.74, 0.066], [0.66, 0.058], [0.001, 0.058]];
+    var beakerGeo = glassLathe(beakerProfile.slice(0, 12), true);
+    // The inner wall is drawn before the liquid, or it would show through cloudy mixtures
+    var glassInner = new THREE.Mesh(glassLathe(beakerProfile.slice(11), true), glassMaterial(THREE.DoubleSide, 0.02));
+    glassInner.renderOrder = 1;
+    beakerGroup.add(glassInner);
+    var glassBack = new THREE.Mesh(beakerGeo, glassMaterial(THREE.BackSide, 0.035));
+    glassBack.renderOrder = 1;
+    beakerGroup.add(glassBack);
+    var glassFront = new THREE.Mesh(beakerGeo, glassMaterial(THREE.FrontSide, 0.03));
+    glassFront.renderOrder = 7;
+    beakerGroup.add(glassFront);
 
-    // ── DYNAMIC 3D LIQUID + MENISCUS + MAGNETIC STIR BAR ──
-    var liquidMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x000000,
-      emissiveIntensity: 0.0,
-      transparent: true,
-      opacity: 0.84,
-      roughness: 0.14,
-      metalness: 0.08
+    // Printed scale; the marks agree with the liquid level
+    var scaleLow = 0.2, scaleHigh = 1.78;
+    var scaleTex = canvasTex(256, 768, function(g, w, h) {
+      function yOf(ml) { return h - (LIQ_BASE + (ml / 600) * LIQ_SPAN - scaleLow) / (scaleHigh - scaleLow) * h; }
+      g.fillStyle = "#fff"; g.strokeStyle = "#fff";
+      g.textBaseline = "middle"; g.font = "600 42px sans-serif";
+      for (var ml = 50; ml <= 500; ml += 50) {
+        var big = ml % 100 === 0;
+        g.fillRect(28, yOf(ml) - 2.5, big ? 66 : 38, 5);
+        if (big) g.fillText(ml === 500 ? "500 mL" : String(ml), 106, yOf(ml) + 2);
+      }
     });
-    var liquidMesh = new THREE.Mesh(new THREE.CylinderGeometry(beakerRadius * 0.9, beakerRadius * 0.88, 1.0, 36), liquidMat);
-    liquidMesh.position.y = 0.06;
-    liquidMesh.renderOrder = 2;
-    liquidMesh.visible = false;
+    var scaleGeo = new THREE.CylinderGeometry(0.863, 0.858, scaleHigh - scaleLow, 24, 1, true, -0.22, 0.72);
+    [[THREE.FrontSide, 8, 0.9], [THREE.BackSide, 1, 0.35]].forEach(function(cfg) {
+      var sm = new THREE.Mesh(scaleGeo, new THREE.MeshBasicMaterial({ map: scaleTex, transparent: true, opacity: cfg[2], side: cfg[0], depthWrite: false, toneMapped: false }));
+      scaleMats.push(sm.material);
+      sm.position.y = (scaleLow + scaleHigh) / 2;
+      sm.renderOrder = cfg[1];
+      beakerGroup.add(sm);
+    });
+
+    // Frost for the cold pack
+    var frostTex = canvasTex(512, 256, function(g, w, h) {
+      for (var i = 0; i < 6500; i++) {
+        var fy = Math.random();
+        g.fillStyle = "rgba(255,255,255," + (0.18 + Math.random() * 0.6 * fy) + ")";
+        g.beginPath(); g.arc(Math.random() * w, fy * h, 0.8 + Math.random() * 3.6 * fy, 0, 7); g.fill();
+      }
+    });
+    var frostMat = new THREE.MeshBasicMaterial({ map: frostTex, transparent: true, opacity: 0, depthWrite: false });
+    var frostMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.868, 0.862, 1.2, 48, 1, true), frostMat);
+    frostMesh.position.y = 0.7;
+    frostMesh.renderOrder = 8;
+    beakerGroup.add(frostMesh);
+
+    // ── LIQUID: light is absorbed along its path, so it looks deeper in the middle ──
+    var liqUniforms = {
+      uColor: { value: lin("#cfe6ef") }, uDens: { value: 0.1 }, uTurb: { value: 0 }, uGlow: { value: 0 }, uBg: { value: 0.6 },
+      uLevel: { value: 0.1 }, uTime: { value: 0 }, uVortex: { value: 0 }, uWave: { value: 0 }, uOil: { value: 0 }, uOilColor: { value: lin("#e8b21c") }
+    };
+    var liquidShading = `
+      uniform vec3 uColor,uOilColor; uniform float uDens,uTurb,uGlow,uBg,uLevel,uOil;
+      varying vec3 vN,vW,vO;
+      vec3 studio(vec3 d){ float w=smoothstep(.88,.95,dot(d,normalize(vec3(-.68,.42,.6)))); float t=smoothstep(.8,.95,d.y); float s=smoothstep(.982,.992,dot(d,normalize(vec3(.88,.27,.36))));
+        return vec3(.05,.06,.075)+(w*1.5+t*.75+s)*vec3(1.,.98,.95); }
+      vec4 liquid(vec3 N,vec3 V,float path){
+        float oil=uOil>.004?smoothstep(-.006,.006,vO.y-(uLevel-uOil)):0.;
+        vec3 c=mix(uColor,uOilColor,oil); float d=mix(uDens,.62,oil), t=uTurb*(1.-oil);
+        vec3 trans=pow(clamp(c,.012,1.),vec3(mix(.35,2.1,d)*path));
+        float depth=clamp(vO.y/max(uLevel,.2),0.,1.);
+        vec3 clearC=trans*uBg*(1.15-.45*depth);
+        float wrap=clamp(dot(N,normalize(vec3(-4.2,7.5,4.4)))*.5+.55,0.,1.);
+        vec3 cloudC=c*(.12+.52*wrap)*(1.-.18*depth*(1.-wrap));
+        vec3 col=mix(clearC,cloudC,t)+c*uGlow;
+        float a=mix(mix(.17,.93,smoothstep(0.,.9,d)*(.55+.45*path)),1.,smoothstep(0.,.65,t));
+        if(uOil>.004) col+=(1.-smoothstep(0.,.014,abs(vO.y-(uLevel-uOil))))*.16;
+        return vec4(col,a);
+      }`;
+    var liqN = 6;
+    var liquidGeo = new THREE.LatheGeometry([[0.001, LIQ_BASE], [0.66, LIQ_BASE], [0.74, 0.078], [0.785, 0.112], [LIQ_R, 0.185], [LIQ_R, 1]].map(function(p) { return new THREE.Vector2(p[0], p[1]); }), 64);
+    liquidGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2);
+    var liquidMesh = new THREE.Mesh(liquidGeo, new THREE.ShaderMaterial({
+      uniforms: liqUniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `varying vec3 vN,vW,vO; void main(){ vO=position; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(vec3(position.x,position.y<.12?-.6:0.,position.z)); gl_Position=projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: liquidShading + `
+        void main(){ if(!gl_FrontFacing) discard; vec3 V=normalize(cameraPosition-vW), N=normalize(vN); float nv=abs(dot(N,V));
+          vec4 q=liquid(N,V,mix(.25,1.,nv)); float e=pow(1.-nv,3.);
+          q.rgb+=e*studio(reflect(-V,N)*vec3(-1.,1.,-1.))*.35+e*.06; q.a=min(1.,q.a+e*.35);
+          q.rgb+=(1.-smoothstep(0.,.022,uLevel-vO.y))*.12;
+          gl_FragColor=q;
+          #include <tonemapping_fragment>
+          #include <encodings_fragment>
+        }`
+    }));
+    liquidMesh.renderOrder = 3;
     beakerGroup.add(liquidMesh);
 
-    var meniscusMat = new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x000000,
-      emissiveIntensity: 0.0,
-      transparent: true,
-      opacity: 0.9,
-      roughness: 0.05,
-      metalness: 0.15,
-      side: THREE.DoubleSide
-    });
-    var meniscusMesh = new THREE.Mesh(new THREE.CircleGeometry(beakerRadius * 0.9, 36), meniscusMat);
-    meniscusMesh.rotation.x = -Math.PI / 2;
-    meniscusMesh.renderOrder = 3;
-    meniscusMesh.visible = false;
-    beakerGroup.add(meniscusMesh);
+    var surfaceMesh = new THREE.Mesh(new THREE.RingGeometry(0.0005, LIQ_R, 56, 14), new THREE.ShaderMaterial({
+      uniforms: liqUniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `uniform float uTime,uVortex,uWave,uLevel; varying vec3 vN,vW,vO;
+        float hgt(vec2 p){ float r=length(p); return -uVortex*exp(-r*r*14.)+uVortex*.12*r+.022*smoothstep(.72,.806,r)
+          +uWave*(.012*sin(r*26.-uTime*13.)*exp(-r*1.5)+.007*sin(p.x*13.+uTime*7.)+.006*sin(p.y*17.-uTime*9.)); }
+        void main(){ vec2 p=position.xy; float h=hgt(p),e=.012; float hx=hgt(p+vec2(e,0.))-h,hy=hgt(p+vec2(0.,e))-h;
+          vec3 o=vec3(p.x,uLevel+h,-p.y); vO=vec3(o.x,uLevel,o.z); vN=normalize(vec3(-hx/e,1.,hy/e));
+          vec4 w=modelMatrix*vec4(o,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: liquidShading + `
+        void main(){ vec3 V=normalize(cameraPosition-vW), N=normalize(vN); float nv=abs(dot(N,V));
+          vec4 q=liquid(N,V,.8); float f=.03+.97*pow(1.-nv,4.); vec3 r=reflect(-V,N); q.rgb+=studio(r)*(f*.8+.05);
+          q.rgb+=smoothstep(.75,.806,length(vO.xz))*.10; q.a=min(1.,q.a+f*.4);
+          gl_FragColor=q;
+          #include <tonemapping_fragment>
+          #include <encodings_fragment>
+        }`
+    }));
+    surfaceMesh.frustumCulled = false;
+    surfaceMesh.renderOrder = 4;
+    beakerGroup.add(surfaceMesh);
 
-    // Magnetic PTFE Stir Bar
-    var stirBar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.055, 0.42, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.1 })
-    );
+    // Invisible core, so the liquid also throws a shadow
+    var liquidCaster = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.78, 1, 20), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    liquidCaster.castShadow = true;
+    beakerGroup.add(liquidCaster);
+
+    // Magnetic PTFE stir bar
+    var stirBar = addTo(beakerGroup, new THREE.CapsuleGeometry(0.05, 0.36, 6, 14), new THREE.MeshStandardMaterial({ color: lin("#f3f4f3"), roughness: 0.35 }), 0, 0.115, 0);
     stirBar.rotation.z = Math.PI / 2;
-    stirBar.position.y = 0.11;
-    beakerGroup.add(stirBar);
 
-    // Precipitate / Crystal Sediment Layer at bottom
-    var sedimentMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, metalness: 0.2, transparent: true, opacity: 0.95 });
-    var sedimentMesh = new THREE.Mesh(new THREE.CylinderGeometry(beakerRadius * 0.85, beakerRadius * 0.87, 0.12, 32), sedimentMat);
-    sedimentMesh.position.y = 0.1;
+    // ── SOLIDS: powder heap, settled mud, metal pieces, crystals and curds ──
+    function heap(radius, height, seedAmt) {
+      var pts = [];
+      for (var hi = 0; hi <= 12; hi++) pts.push(new THREE.Vector2(Math.max(0.001, radius * hi / 12), height * Math.pow(Math.cos(hi / 12 * Math.PI / 2), 1.4)));
+      var g = new THREE.LatheGeometry(pts, 40), pa = g.attributes.position;
+      for (var vi = 0; vi < pa.count; vi++) {
+        var x = pa.getX(vi), z = pa.getZ(vi);
+        pa.setY(vi, Math.max(0, pa.getY(vi) * (1 + seedAmt * (Math.sin(x * 23) * Math.cos(z * 19) + 0.5 * Math.sin(x * 51 + z * 43)))));
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    var powderMat = new THREE.MeshStandardMaterial({ color: lin("#f4f5f6"), roughness: 1, side: THREE.DoubleSide });
+    var powderMesh = addTo(beakerGroup, heap(0.62, 0.26, 0.14), powderMat, 0, 0.06, 0);
+    var sedimentMat = new THREE.MeshStandardMaterial({ color: lin("#6b4423"), roughness: 0.95, side: THREE.DoubleSide });
+    var sedimentMesh = addTo(beakerGroup, heap(0.77, 0.14, 0.12), sedimentMat, 0, 0.066, 0);
     sedimentMesh.visible = false;
-    beakerGroup.add(sedimentMesh);
 
-    // ── 3D POURING REAGENT VIAL + STREAM ──
+    function roughen(g, amt) {
+      var pa = g.attributes.position;
+      for (var vi = 0; vi < pa.count; vi++) {
+        var x = pa.getX(vi), y = pa.getY(vi), z = pa.getZ(vi);
+        var k = 1 + amt * Math.sin(x * 91 + y * 57 + z * 73);
+        pa.setXYZ(vi, x * k, y * k, z * k);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    var solidGroups = {};
+    function solid(id) {
+      var g = new THREE.Group();
+      g.visible = false;
+      beakerGroup.add(g);
+      solidGroups[id] = g;
+      return g;
+    }
+    var marbleMat = new THREE.MeshStandardMaterial({ color: lin("#e6e3db"), roughness: 0.6, flatShading: true });
+    var gMarble = solid("caco3");
+    [[-0.3, 0.2, 0.25, 0.17], [0.22, 0.2, 0.32, 0.15], [0.36, 0.19, -0.16, 0.16], [-0.16, 0.2, -0.32, 0.15], [-0.45, 0.16, -0.05, 0.11]].forEach(function(q) {
+      addTo(gMarble, roughen(new THREE.IcosahedronGeometry(q[3], 1), 0.11), marbleMat, q[0], q[1], q[2]).rotation.set(q[0] * 9, q[2] * 7, 0);
+    });
+    var alumMat = new THREE.MeshStandardMaterial({ color: lin("#e4eef2"), roughness: 0.12, transparent: true, opacity: 0.72, flatShading: true });
+    var gAlum = solid("alum");
+    [[-0.24, 0.24, 0.24, 0.2], [0.26, 0.21, 0.2, 0.16], [0.05, 0.22, -0.32, 0.18]].forEach(function(q) {
+      addTo(gAlum, new THREE.OctahedronGeometry(q[3]), alumMat, q[0], q[1], q[2]).rotation.set(0.5 + q[0], q[2] * 5, 0.4);
+    });
+    var gFoil = solid("al");
+    var foilMat = new THREE.MeshStandardMaterial({ color: lin("#dfe4e8"), roughness: 0.24, metalness: 1, side: THREE.DoubleSide, flatShading: true });
+    [[-0.2, 0.26, 0.2, 0.4], [0.25, 0.22, 0, 2], [-0.02, 0.24, -0.3, 4]].forEach(function(q) {
+      var fg = new THREE.PlaneGeometry(0.44, 0.38, 7, 7), fp = fg.attributes.position;
+      for (var vi = 0; vi < fp.count; vi++) fp.setZ(vi, 0.07 * Math.sin(vi * 12.9 + q[3]) + 0.05 * Math.cos(vi * 4.7));
+      fg.computeVertexNormals();
+      addTo(gFoil, fg, foilMat, q[0], q[1], q[2]).rotation.set(-1 + q[0], q[3], 0.3);
+    });
+    var copperMat = new THREE.MeshStandardMaterial({ color: lin("#c8693a"), roughness: 0.24, metalness: 1 });
+    var coilPts = [];
+    for (var ci = 0; ci <= 90; ci++) coilPts.push([Math.cos(ci * 0.42) * 0.15, -0.42 + ci * 0.0093, Math.sin(ci * 0.42) * 0.15]);
+    var gCopper = solid("cu");
+    var coil = cable(gCopper, coilPts, 0.021, copperMat);
+    coil.position.set(-0.25, 0.27, 0.15);
+    coil.rotation.set(0.2, 0.4, 1.45);
+    var zincMat = new THREE.MeshStandardMaterial({ color: lin("#a9b3bb"), roughness: 0.42, metalness: 0.95 });
+    var gZinc = solid("zn");
+    addTo(gZinc, new THREE.BoxGeometry(0.2, 1.25, 0.03), zincMat, 0.36, 0.68, 0.08).rotation.set(0.12, 0.5, -0.38);
+    var nailMat = new THREE.MeshStandardMaterial({ color: lin("#8a4a22"), roughness: 0.85, metalness: 0.35 });
+    var gNail = solid("fe");
+    var nail = new THREE.Group();
+    addTo(nail, new THREE.CylinderGeometry(0.04, 0.035, 1.15, 16), nailMat);
+    addTo(nail, new THREE.CylinderGeometry(0.1, 0.085, 0.045, 20), nailMat, 0, 0.59, 0);
+    addTo(nail, new THREE.ConeGeometry(0.035, 0.13, 16), nailMat, 0, -0.64, 0).rotation.x = Math.PI;
+    nail.position.set(0.18, 0.72, 0.18);
+    nail.rotation.set(0.14, 0, -0.52);
+    gNail.add(nail);
+
+    var tmpDummy = new THREE.Object3D();
+    function instanced(geo, mat, n, place) {
+      var m = new THREE.InstancedMesh(geo, mat, n);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.visible = false;
+      beakerGroup.add(m);
+      var list = [];
+      for (var i = 0; i < n; i++) list.push(place(i));
+      m.userData.list = list;
+      return m;
+    }
+    var curdMat = new THREE.MeshStandardMaterial({ color: lin("#fbf8ee"), roughness: 0.85 });
+    var curdInst = instanced(roughen(new THREE.IcosahedronGeometry(1, 2), 0.16), curdMat, 70, function() {
+      var a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * 0.68;
+      return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: Math.random(), s: 0.05 + Math.random() * 0.075, a: a, at: Math.random() * 0.6 };
+    });
+    // Foam body: hundreds of overlapping bubbles that climb the glass and spill over
+    var foamMat = new THREE.MeshPhysicalMaterial({ color: lin("#fdf6e4"), roughness: 0.95, emissive: lin("#fdf6e4"), emissiveIntensity: 0.2 });
+    var foamInst = instanced(new THREE.SphereGeometry(1, 11, 8), foamMat, 1000, function(i) {
+      var a = Math.random() * 6.283, u = i / 1000;
+      if (u < 0.45) { var r = Math.sqrt(0.6 + Math.random() * 0.4) * 0.775; return { x: Math.cos(a) * r, z: Math.sin(a) * r, u: u / 0.45, s: 0.035 + Math.pow(Math.random(), 3) * 0.075, part: 0 }; }
+      if (u < 0.8) { var v = Math.random(), dr = Math.sqrt(1 - v * v) * 0.88; return { x: Math.cos(a) * dr, z: Math.sin(a) * dr, u: v, s: 0.055 + Math.pow(Math.random(), 3) * 0.08, part: 1 }; }
+      var lane = Math.floor(Math.random() * 4) * 1.6 + 0.35 + (Math.random() - 0.5) * 0.5, down = Math.random();
+      var fs = (0.05 + Math.random() * 0.05) * (1 - down * 0.35), fr = 0.87 + fs * 0.45 + 0.05 * Math.max(0, 1 - down * 6);
+      return { x: Math.cos(lane) * fr, z: Math.sin(lane) * fr, u: down, s: fs, part: 2 };
+    });
+
+    // ── POURING: tilted test tube, or a solid dropped in ──
     var pourGroup = new THREE.Group();
-    pourGroup.position.set(0.95, 2.55, 0);
     pourGroup.visible = false;
     beakerGroup.add(pourGroup);
-
-    var pourVial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.18, 0.72, 20),
-      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.5, roughness: 0.1 })
-    );
-    pourVial.rotation.z = 1.05;
-    pourGroup.add(pourVial);
-
-    var pourVialLiquidMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    var pourVialLiquid = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 0.36, 16), pourVialLiquidMat);
-    pourVialLiquid.rotation.z = 1.05;
-    pourVialLiquid.position.set(-0.08, -0.05, 0);
-    pourGroup.add(pourVialLiquid);
-
-    var pourStreamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
-    var pourStream = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.025, 1.85, 12), pourStreamMat);
-    pourStream.position.set(-0.62, -1.05, 0);
-    pourStream.rotation.z = -0.18;
+    var tubePts = [];
+    for (var tb = 0; tb <= 8; tb++) tubePts.push([Math.max(0.001, Math.sin(tb / 8 * Math.PI / 2) * 0.13), 0.13 - Math.cos(tb / 8 * Math.PI / 2) * 0.13]);
+    var tubeGeo = glassLathe(tubePts.concat([[0.13, 0.95], [0.155, 0.975]]));
+    var pourTilt = new THREE.Group();
+    pourGroup.add(pourTilt);
+    [[THREE.BackSide, 1], [THREE.FrontSide, 9]].forEach(function(cfg) {
+      var tm = new THREE.Mesh(tubeGeo, glassMaterial(cfg[0], cfg[0] === THREE.BackSide ? 0.035 : 0.03));
+      tm.position.y = -0.97;
+      tm.renderOrder = cfg[1];
+      pourTilt.add(tm);
+    });
+    var pourMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.08, transparent: true, opacity: 0.8 });
+    var tubeLiquid = new THREE.Mesh(new THREE.CapsuleGeometry(0.108, 0.62, 6, 18), pourMat);
+    tubeLiquid.renderOrder = 5;
+    pourTilt.add(tubeLiquid);
+    var pourStream = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.02, 1, 12), pourMat);
+    pourStream.renderOrder = 5;
     pourGroup.add(pourStream);
 
-    // ── 3D ELECTRODES & BATTERY / LED RIG ──
+    // ── ELECTRODES, POWER SUPPLY AND LED ──
     var electrodeGroup = new THREE.Group();
     electrodeGroup.visible = false;
     scene.add(electrodeGroup);
-
-    var anodeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.35, metalness: 0.85 });
-    var cathodeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.85 });
-    var anodeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.95, 16), anodeMat);
-    anodeRod.position.set(-0.34, 0.88, 0);
-    electrodeGroup.add(anodeRod);
-
-    var cathodeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.95, 16), cathodeMat);
-    cathodeRod.position.set(0.34, 0.88, 0);
-    electrodeGroup.add(cathodeRod);
-
-    // Battery / LED Module sitting right beside tripod on bench
-    var rigBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.42, 0.55),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 })
-    );
-    rigBox.position.set(1.75, -1.3, 0.2);
-    electrodeGroup.add(rigBox);
-
-    var ledBulbMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x00ff88,
-      emissiveIntensity: 0.0,
-      roughness: 0.15
-    });
-    var ledBulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 18), ledBulbMat);
-    ledBulb.position.set(1.75, -0.96, 0.2);
-    electrodeGroup.add(ledBulb);
-
-    var ledLight = new THREE.PointLight(0x00ff88, 0.0, 3.5);
-    ledLight.position.set(1.75, -0.85, 0.25);
+    var anodeMat = new THREE.MeshStandardMaterial({ color: lin("#c8693a"), roughness: 0.28, metalness: 1 });
+    var cathodeMat = new THREE.MeshStandardMaterial({ color: lin("#9aa5ad"), roughness: 0.34, metalness: 1 });
+    addTo(electrodeGroup, new THREE.CylinderGeometry(0.05, 0.05, 2.1, 20), anodeMat, -0.38, 0.95, 0);
+    addTo(electrodeGroup, new THREE.CylinderGeometry(0.05, 0.05, 2.1, 20), cathodeMat, 0.38, 0.95, 0);
+    var plasticMat = new THREE.MeshStandardMaterial({ color: lin("#2b333b"), roughness: 0.6 });
+    addTo(electrodeGroup, new THREE.BoxGeometry(1.15, 0.07, 0.17), plasticMat, 0, 1.84, 0);
+    addTo(electrodeGroup, new THREE.BoxGeometry(0.95, 0.52, 0.62), new THREE.MeshStandardMaterial({ color: lin("#c9ced2"), roughness: 0.45, metalness: 0.2 }), 2, TABLE_Y + 0.27, -0.1);
+    var meterTex = canvasTex(256, 140, function(g) {
+      g.fillStyle = "#222a31"; g.fillRect(0, 0, 256, 140);
+      g.fillStyle = "#0a1d12"; g.fillRect(16, 16, 138, 62);
+      g.fillStyle = "#58ff9a"; g.font = "bold 44px monospace"; g.textBaseline = "middle"; g.fillText("9.0V", 26, 49);
+      g.fillStyle = "#cfd6db"; g.font = "bold 20px sans-serif"; g.fillText("DC", 22, 108);
+      g.fillStyle = "#59636b"; g.beginPath(); g.arc(204, 48, 27, 0, 7); g.fill();
+      g.fillStyle = "#e5e9ec"; g.fillRect(201, 23, 6, 24);
+    }, true);
+    addTo(electrodeGroup, new THREE.PlaneGeometry(0.85, 0.44), new THREE.MeshStandardMaterial({ map: meterTex, roughness: 0.5, emissiveMap: meterTex, emissive: 0xffffff, emissiveIntensity: 0.35 }), 2, TABLE_Y + 0.27, 0.212, true);
+    var redMat = new THREE.MeshStandardMaterial({ color: lin("#c81e1e"), roughness: 0.45 });
+    var blackMat = new THREE.MeshStandardMaterial({ color: lin("#1b2026"), roughness: 0.45 });
+    addTo(electrodeGroup, new THREE.CylinderGeometry(0.05, 0.05, 0.1, 14), redMat, -0.38, 1.93, 0);
+    addTo(electrodeGroup, new THREE.CylinderGeometry(0.05, 0.05, 0.1, 14), blackMat, 0.38, 1.93, 0);
+    cable(electrodeGroup, [[-0.38, 1.97, 0], [-0.1, 2.25, -0.15], [0.9, 2.05, -0.4], [1.55, 0.6, -0.4], [1.75, -0.95, -0.2], [1.75, -1.26, -0.1]], 0.024, redMat);
+    cable(electrodeGroup, [[0.38, 1.97, 0], [0.75, 2.12, 0.05], [1.35, 1.5, 0], [1.85, 0.2, 0.05], [2.15, -0.95, 0], [2.15, -1.26, -0.1]], 0.024, blackMat);
+    var ledMat = new THREE.MeshPhysicalMaterial({ color: lin("#1d8f55"), emissive: lin("#2bff8f"), emissiveIntensity: 0, roughness: 0.1, transparent: true, opacity: 0.88 });
+    addTo(electrodeGroup, new THREE.CapsuleGeometry(0.085, 0.09, 8, 20), ledMat, 1.55, TABLE_Y + 0.63, 0.1);
+    var ledLight = new THREE.PointLight(0x2bff8f, 0, 3.5, 2);
+    ledLight.position.set(1.55, -0.97, 0.35);
     electrodeGroup.add(ledLight);
+    var ledHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTex, color: lin("#2bff8f"), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    ledHalo.position.set(1.55, TABLE_Y + 0.65, 0.12);
+    ledHalo.scale.setScalar(0.95);
+    electrodeGroup.add(ledHalo);
 
-    // Simple curved wire bridges
-    var redWire = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.35, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-    redWire.position.set(0.65, 0.35, 0.1);
-    redWire.rotation.z = 0.65;
-    electrodeGroup.add(redWire);
-
-    var blackWire = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.65, 8), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-    blackWire.position.set(1.05, 0.35, 0.2);
-    blackWire.rotation.z = 0.45;
-    electrodeGroup.add(blackWire);
-
-    // ── PROCEDURAL VOLUMETRIC SMOKE & ADDITIVE SPARK TEXTURES (LABCRAFT 3D VFX) ──
-    function makeCloudTex() {
-      var c = document.createElement("canvas");
-      c.width = 128; c.height = 128;
-      var gctx = c.getContext("2d");
-      var puffs = [
-        { x: 64, y: 64, r: 56, a: 0.45 },
-        { x: 48, y: 54, r: 34, a: 0.35 },
-        { x: 80, y: 58, r: 32, a: 0.35 },
-        { x: 64, y: 80, r: 36, a: 0.28 }
-      ];
-      for (var k = 0; k < puffs.length; k++) {
-        var pf = puffs[k];
-        var gr = gctx.createRadialGradient(pf.x, pf.y, 2, pf.x, pf.y, pf.r);
-        gr.addColorStop(0, "rgba(255,255,255," + pf.a + ")");
-        gr.addColorStop(0.55, "rgba(235,245,255," + (pf.a * 0.42) + ")");
-        gr.addColorStop(1, "rgba(255,255,255,0)");
-        gctx.fillStyle = gr;
-        gctx.beginPath();
-        gctx.arc(pf.x, pf.y, pf.r, 0, Math.PI * 2);
-        gctx.fill();
+    // ── STEAM AND GAS ──
+    var cloudTex = canvasTex(128, 128, function(g) {
+      for (var k = 0; k < 26; k++) {
+        var a = Math.random() * 6.283, r = Math.random() * 34, pr = 14 + Math.random() * 16;
+        var x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r;
+        var gr = g.createRadialGradient(x, y, 0, x, y, pr);
+        gr.addColorStop(0, "rgba(255,255,255,0.17)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
       }
-      var tex = new THREE.CanvasTexture(c);
-      return tex;
-    }
-
-    function makeSparkTex() {
-      var c = document.createElement("canvas");
-      c.width = 64; c.height = 64;
-      var gctx = c.getContext("2d");
-      var gr = gctx.createRadialGradient(32, 32, 1, 32, 32, 30);
-      gr.addColorStop(0, "rgba(255,255,255,1)");
-      gr.addColorStop(0.28, "rgba(253,224,71,0.9)");
-      gr.addColorStop(0.65, "rgba(249,115,22,0.45)");
-      gr.addColorStop(1, "rgba(249,115,22,0)");
-      gctx.fillStyle = gr;
-      gctx.fillRect(0, 0, 64, 64);
-      return new THREE.CanvasTexture(c);
-    }
-
-    var cloudTex = makeCloudTex();
-    var sparkTex = makeSparkTex();
-
-    // Volumetric Smoke Sprite Pool (max 24 in HD, capped to 12 in ECO)
-    var smokePool = [];
-    for (var smi = 0; smi < 24; smi++) {
-      var smMat = new THREE.SpriteMaterial({
-        map: cloudTex,
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false
-      });
-      var smSp = new THREE.Sprite(smMat);
-      smSp.visible = false;
-      beakerGroup.add(smSp);
-      smokePool.push({ sprite: smSp, mat: smMat, active: false, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, baseScale: 0.7, rotSpeed: 0 });
-    }
-
-    // Additive Golden Spark Sprite Pool (max 28 in HD, capped to 14 in ECO)
-    var sparkPool = [];
-    for (var ski = 0; ski < 28; ski++) {
-      var skMat = new THREE.SpriteMaterial({
-        map: sparkTex,
-        color: 0xfde047,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      });
-      var skSp = new THREE.Sprite(skMat);
-      skSp.visible = false;
-      beakerGroup.add(skSp);
-      sparkPool.push({ sprite: skSp, mat: skMat, active: false, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, baseScale: 0.14 });
-    }
-
-    function spawnSmoke3D(colorHex, startY, maxCap) {
-      var limit = Math.min(smokePool.length, maxCap || smokePool.length);
-      for (var i = 0; i < limit; i++) {
-        var s = smokePool[i];
-        if (!s.active) {
-          s.active = true;
-          s.life = 0;
-          s.maxLife = 1.6 + Math.random() * 1.2;
-          var ang = Math.random() * Math.PI * 2;
-          var r = Math.random() * 0.45;
-          s.sprite.position.set(Math.cos(ang) * r, startY, Math.sin(ang) * r);
-          s.vx = (Math.random() - 0.5) * 0.35;
-          s.vy = 0.95 + Math.random() * 0.85;
-          s.vz = (Math.random() - 0.5) * 0.35;
-          s.baseScale = 0.55 + Math.random() * 0.55;
-          s.rotSpeed = (Math.random() - 0.5) * 1.4;
-          s.mat.color.set(colorHex);
-          s.mat.rotation = Math.random() * Math.PI * 2;
-          s.sprite.scale.setScalar(s.baseScale);
-          s.sprite.visible = true;
-          break;
-        }
-      }
-    }
-
-    function spawnSpark3D(colorHex, startY, maxCap) {
-      var limit = Math.min(sparkPool.length, maxCap || sparkPool.length);
-      for (var i = 0; i < limit; i++) {
-        var k = sparkPool[i];
-        if (!k.active) {
-          k.active = true;
-          k.life = 0;
-          k.maxLife = 0.45 + Math.random() * 0.55;
-          var ang = Math.random() * Math.PI * 2;
-          var r = Math.random() * 0.48;
-          k.sprite.position.set(Math.cos(ang) * r, startY, Math.sin(ang) * r);
-          k.vx = (Math.random() - 0.5) * 1.85;
-          k.vy = 1.9 + Math.random() * 2.2;
-          k.vz = (Math.random() - 0.5) * 1.85;
-          k.baseScale = 0.10 + Math.random() * 0.14;
-          k.mat.color.set(colorHex);
-          k.sprite.scale.setScalar(k.baseScale);
-          k.sprite.visible = true;
-          break;
-        }
-      }
-    }
-
-    // ── CONSOLIDATED INSTANCED 3D PARTICLE POOL (1 draw call, 1 material) ──
-    var particleCount = 60;
-    var particleData = [];
-    var sharedSphereGeo = new THREE.SphereGeometry(0.06, 8, 8);
-    var sharedInstMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.88
     });
-    var particleInst = new THREE.InstancedMesh(sharedSphereGeo, sharedInstMat, particleCount);
-    particleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    particleInst.count = 0;
-    beakerGroup.add(particleInst);
-
-    var tmpDummy = new THREE.Object3D();
-    var tmpColor = new THREE.Color();
-    var tmpBlendedColor = new THREE.Color();
-    var tmpItemColor = new THREE.Color();
-
-    for (var pi = 0; pi < particleCount; pi++) {
-      particleData.push({
-        active: false,
-        life: 0,
-        maxLife: 1,
-        x: 0, y: 0, z: 0,
-        vx: 0, vy: 0, vz: 0,
-        mode: "bubble",
-        scale: 1,
-        r: 1, g: 1, b: 1
-      });
+    var smokePool = [];
+    for (var smi = 0; smi < 34; smi++) {
+      var smSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0, depthWrite: false }));
+      smSp.visible = false;
+      smSp.renderOrder = 10;
+      beakerGroup.add(smSp);
+      smokePool.push({ sprite: smSp, active: false, life: 0, maxLife: 1 });
     }
-
-    function spawnParticle(mode, colorHex, startY, maxCap) {
-      var limit = Math.min(particleData.length, maxCap || particleData.length);
-      for (var i = 0; i < limit; i++) {
-        var p = particleData[i];
-        if (!p.active) {
-          p.active = true;
-          p.life = 0;
-          p.mode = mode;
-          var angle = Math.random() * Math.PI * 2;
-          var dist = Math.random() * 0.58;
-          p.x = Math.cos(angle) * dist;
-          p.y = startY;
-          p.z = Math.sin(angle) * dist;
-          tmpColor.set(colorHex);
-          p.r = tmpColor.r; p.g = tmpColor.g; p.b = tmpColor.b;
-
-          if (mode === "foam") {
-            p.maxLife = 1.4 + Math.random() * 1.1;
-            p.vx = (Math.random() - 0.5) * 0.55;
-            p.vy = 1.2 + Math.random() * 1.4;
-            p.vz = (Math.random() - 0.5) * 0.55;
-            p.scale = 1.6 + Math.random() * 2.0;
-          } else if (mode === "gas_toxic") {
-            p.maxLife = 1.7 + Math.random() * 1.2;
-            p.vx = (Math.random() - 0.5) * 0.35;
-            p.vy = 0.85 + Math.random() * 0.75;
-            p.vz = (Math.random() - 0.5) * 0.35;
-            p.scale = 1.4 + Math.random() * 1.5;
-          } else if (mode === "crystal") {
-            p.maxLife = 1.6 + Math.random() * 0.8;
-            p.vx = (Math.random() - 0.5) * 0.1;
-            p.vy = -(0.3 + Math.random() * 0.35);
-            p.vz = (Math.random() - 0.5) * 0.1;
-            p.scale = 0.7 + Math.random() * 0.7;
-          } else {
-            p.maxLife = 0.8 + Math.random() * 0.7;
-            p.vx = (Math.random() - 0.5) * 0.15;
-            p.vy = 0.95 + Math.random() * 0.85;
-            p.vz = (Math.random() - 0.5) * 0.15;
-            p.scale = 0.5 + Math.random() * 0.75;
-          }
-          break;
-        }
+    function spawnVapour(color, y, heavy, cap) {
+      for (var i = 0; i < Math.min(smokePool.length, cap); i++) {
+        var s = smokePool[i];
+        if (s.active) continue;
+        var a = Math.random() * 6.283, r = Math.random() * 0.5;
+        s.active = true; s.life = 0; s.heavy = heavy;
+        s.maxLife = heavy ? 3 + Math.random() * 1.2 : 1.5 + Math.random();
+        s.sprite.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+        s.a = a; s.vy = heavy ? 0.75 : 0.7 + Math.random() * 0.4;
+        s.size = heavy ? 0.75 + Math.random() * 0.4 : 0.4 + Math.random() * 0.3;
+        s.spin = (Math.random() - 0.5) * 0.7;
+        s.sprite.material.color.copy(lin(color));
+        s.sprite.material.rotation = a;
+        s.sprite.visible = true;
+        return;
       }
     }
 
-    // Smooth interpolated liquid state
-    var currentFill = 0.0;
-    var currentLiquidColor = new THREE.Color("#38bdf8");
-    var targetLiquidColor = new THREE.Color("#38bdf8");
-    var currentSedimentOpacity = 0.0;
+    // ── BUBBLES: clear spheres that stay in the liquid and burst at the surface ──
+    var particleCount = 110;
+    var bubbleInst = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: liqUniforms,
+      vertexShader: `varying vec3 vN,vP; void main(){ vec4 mv=modelViewMatrix*instanceMatrix*vec4(position,1.); vP=mv.xyz; vN=normalMatrix*mat3(instanceMatrix)*normal; gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `uniform float uTurb; varying vec3 vN,vP; void main(){ vec3 n=normalize(vN),v=normalize(-vP); float e=pow(1.-abs(dot(n,v)),1.7);
+        float s=pow(max(dot(n,normalize(vec3(-.45,.65,.6))),0.),26.); gl_FragColor=vec4(vec3(.92,.97,1.),(.05+e*.62+s)*(1.-.45*uTurb)); }`
+    }), particleCount);
+    bubbleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    bubbleInst.count = 0;
+    bubbleInst.frustumCulled = false;
+    bubbleInst.renderOrder = 5;
+    beakerGroup.add(bubbleInst);
+    var bubbles = [];
+    for (var pi = 0; pi < particleCount; pi++) bubbles.push({ active: false });
+    function spawnBubble(x, y, z, size, cap) {
+      for (var i = 0; i < cap; i++) {
+        var p = bubbles[i];
+        if (p.active) continue;
+        p.active = true; p.x = x; p.y = y; p.z = z; p.s = size * (0.6 + Math.random() * 0.8);
+        p.v = 0.55 + p.s * 14 + Math.random() * 0.25; p.top = 0; p.hold = 0.15 + Math.random() * 0.6; p.ph = Math.random() * 6.283;
+        return;
+      }
+    }
+    function spawnInDisc(size, cap) {
+      var a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * 0.68;
+      spawnBubble(Math.cos(a) * r, 0.1 + Math.random() * 0.06, Math.sin(a) * r, size, cap);
+    }
 
-    var lastTime = performance.now();
-    var lastRenderTime = 0;
-    var rafId = 0;
-    var spawnAccum = 0;
-    var anyActiveParticles = false;
+    // The snapshot button reads the picture right after drawing it
+    if (props.captureRef) {
+      props.captureRef.current = function() {
+        if (contextLost) return null;
+        renderer.render(scene, camera);
+        return canvas.toDataURL("image/png");
+      };
+    }
+
+    // ── LIVE STATE ──
+    var fill = 0, look = { c: lin("#cfe6ef"), d: 0.1, t: 0 }, target = { c: lin("#cfe6ef"), d: 0.1, t: 0 };
+    var tmpC = new THREE.Color();
+    var oilNow = 0, foamNow = 0, curdNow = 0, frostNow = 0, sedNow = 0, powderNow = 0, rustNow = 0, plateNow = 0, flameNow = 0, blueNow = 0, vortexNow = 0, waveNow = 0;
+    var linCache = {}, themeNow = null;
+    function linOf(hex) { return linCache[hex] || (linCache[hex] = lin(hex)); }
+    var lastTime = performance.now(), lastRenderTime = 0, rafId = 0;
+    var bubbleAcc = 0, vapourAcc = 0, anyActiveParticles = false;
+    var rustC = lin("#8a4a22"), ironC = lin("#a7adb2"), zincC = lin("#9aa5ad"), copperC = lin("#c8693a");
 
     function animate(now) {
       if (contextLost) return;
@@ -12325,247 +12606,288 @@ function ThreeRealLabStage(props) {
       var qKey = isEco ? "eco" : "hd";
       if (qKey !== appliedQuality) {
         appliedQuality = qKey;
-        renderer.setPixelRatio(isEco ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.setPixelRatio(isEco ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+        keyLight.castShadow = !isEco;
         lastW = 0; lastH = 0;
         syncSize();
       }
-      var cam0 = camCtrlRef.current;
-      var camConverged = !cam0.dragging && Math.abs(cam0.targetTheta - cam0.theta) < 0.002 && Math.abs(cam0.targetPhi - cam0.phi) < 0.002 && Math.abs(cam0.targetRadius - cam0.radius) < 0.005;
-      var isIdle = !st.running && st.heatLevel === 0 && st.stirRpm === 0 && !pourAnimRef.current.active && !anyActiveParticles && camConverged;
+      var cam = camCtrlRef.current;
+      var pour = pourAnimRef.current;
+      var active = st.running || st.done;
+      var rx = active && st.result ? st.result : null;
+      var anim = rx ? rx.anim : null;
+      var camConverged = !cam.dragging && Math.abs(cam.targetTheta - cam.theta) < 0.002 && Math.abs(cam.targetPhi - cam.phi) < 0.002 && Math.abs(cam.targetRadius - cam.radius) < 0.005;
+      var isIdle = !st.running && st.heatLevel === 0 && st.stirRpm === 0 && !pour.queue.length && !anyActiveParticles && camConverged && Math.abs(look.d - target.d) < 0.01 && flameNow < 0.02;
       var minFrameMs = isEco ? 33 : (isIdle ? 50 : 0);
       if (minFrameMs > 0 && (now - lastRenderTime) < minFrameMs) return;
       lastRenderTime = now;
-
       var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       var t = now / 1000;
-      var maxParticlesCap = isEco ? 28 : 60;
-      var maxSmokeCap = isEco ? 12 : 24;
-      var maxSparkCap = isEco ? 14 : 28;
+      function ease(rate) { return 1 - Math.exp(-dt * rate); }
 
-      // 1. Camera Orbit Interpolation
-      var cam = camCtrlRef.current;
-      cam.theta += (cam.targetTheta - cam.theta) * 0.12;
-      cam.phi += (cam.targetPhi - cam.phi) * 0.12;
-      cam.radius += (cam.targetRadius - cam.radius) * 0.12;
+      // 1. Camera
+      var ck = ease(8);
+      cam.theta += (cam.targetTheta - cam.theta) * ck;
+      cam.phi += (cam.targetPhi - cam.phi) * ck;
+      cam.radius += (cam.targetRadius - cam.radius) * ck;
+      var effTheta = cam.theta + (cam.dragging ? 0 : Math.sin(t * 0.45) * 0.03);
+      camera.position.set(cam.radius * Math.sin(cam.phi) * Math.sin(effTheta), cam.radius * Math.cos(cam.phi) + 0.3, cam.radius * Math.sin(cam.phi) * Math.cos(effTheta));
+      camera.lookAt(0, 0.22, 0);
 
-      var idleDrift = cam.dragging ? 0 : Math.sin(t * 0.45) * 0.03;
-      var effTheta = cam.theta + idleDrift;
-      camera.position.x = cam.radius * Math.sin(cam.phi) * Math.sin(effTheta);
-      camera.position.y = cam.radius * Math.cos(cam.phi) + 0.3;
-      camera.position.z = cam.radius * Math.sin(cam.phi) * Math.cos(effTheta);
-      camera.lookAt(0, 0.35, 0);
+      // 2. Theme
+      if (st.isLight !== themeNow) {
+        // On a bright background glass shows as darker edges, not as a white glow
+        themeNow = st.isLight;
+        glassMats.forEach(function(m) { m.color.copy(lin(st.isLight ? "#5d747c" : "#dde5e4")); m.envMapIntensity = st.isLight ? 0.16 : 0.5; });
+        scaleMats.forEach(function(m) { m.color.copy(lin(st.isLight ? "#33424c" : "#ffffff")); });
+        outerFlame.material.blending = innerFlame.material.blending = st.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
+      }
+      tableMat.color.setScalar(st.isLight ? 0.95 : 0.13);
+      liqUniforms.uBg.value = st.isLight ? 0.8 : 0.42;
 
-      // 2. Bunsen Burner 3D Flame
-      if (st.heatLevel > 0) {
-        flameGroup.visible = true;
-        var baseScale = st.heatLevel === 2 ? 1.28 : 0.75;
-        var flicker = 1 + Math.sin(t * 28) * 0.08 + Math.cos(t * 43) * 0.05;
-        flameGroup.scale.set(baseScale * (0.95 + Math.sin(t * 19) * 0.05), baseScale * flicker, baseScale);
-        burnerLight.intensity = (st.heatLevel === 2 ? 1.6 : 0.9) + Math.sin(t * 24) * 0.25;
-        burnerLight.color.setHex(st.heatLevel === 2 ? 0x00e5ff : 0xff9100);
-      } else {
-        flameGroup.visible = false;
-        burnerLight.intensity = 0;
+      // 3. Pouring queue: each item is added in turn
+      if (st.running && pour.queue.length) pour.queue = [];
+      var pouring = pour.queue[0] || null, pk = 0;
+      if (pouring) {
+        if (!pour.startTime) pour.startTime = now;
+        pk = (now - pour.startTime) / 900;
+        if (pk >= 1) { pour.queue.shift(); pour.startTime = pour.queue.length ? now : 0; pouring = pour.queue[0] || null; pk = 0; }
+      }
+      var ids = [], waiting = pour.queue.map(function(b) { return b.id; });
+      for (var bi = 0; bi < st.bench.length; bi++) {
+        var wi = waiting.indexOf(st.bench[bi].id);
+        if (wi === -1 || (wi === 0 && pk > 0.28)) ids.push(st.bench[bi].id);
       }
 
-      // 3. Liquid Fill & Color Interpolation
-      var targetFill = st.bench.length === 0 ? 0 : Math.min(0.78, 0.22 + st.bench.length * 0.16);
-      if ((st.running || st.done) && st.result && st.result.anim === "foam_erupt") {
-        targetFill = Math.min(0.92, targetFill + 0.14);
+      // 4. What is in the beaker
+      var liquids = 0, sw = 0, maxD = 0, maxT = 0, dryPowder = null, hasOil = false;
+      target.c.setRGB(0, 0, 0);
+      for (var ii = 0; ii < ids.length; ii++) {
+        var lk = REAL_LIFE_LOOKS[ids[ii]] || REAL_LIFE_LOOKS.h2o;
+        if (!lk.kind) liquids++;
+        if (lk.kind === "powder") dryPowder = lk;
+        if (ids[ii] === "oil") { hasOil = true; continue; }
+        if (lk.d == null) continue;
+        var wgt = lk.d * lk.d + 0.02;
+        tmpC.copy(linOf(lk.c)).multiplyScalar(wgt);
+        target.c.add(tmpC);
+        sw += wgt; maxD = Math.max(maxD, lk.d); maxT = Math.max(maxT, lk.t);
       }
-      currentFill += (targetFill - currentFill) * 0.1;
+      if (sw > 0) target.c.multiplyScalar(1 / sw); else target.c.copy(linOf(hasOil ? "#e8b21c" : "#cfe6ef"));
+      target.d = sw > 0 ? maxD * (liquids > 1 ? 0.88 : 1) : (hasOil ? 0.7 : 0.1);
+      target.t = maxT * (liquids > 1 ? 0.9 : 1);
+      // Phenolphthalein is colourless until it meets a base
+      if (ids.indexOf("phenol") !== -1 && (ids.indexOf("naoh") !== -1 || ids.indexOf("nh3") !== -1)) { target.c.copy(linOf("#e0147f")); target.d = 0.85; target.t = 0; }
+      if (rx && REAL_LIFE_RESULT_LOOKS[rx.id]) {
+        var rl = REAL_LIFE_RESULT_LOOKS[rx.id];
+        target.c.copy(linOf(rl.c)); target.d = rl.d; target.t = rl.t;
+      }
+      var targetFill = liquids === 0 ? 0 : Math.min(0.74, 0.2 + liquids * 0.17 + (ids.length - liquids) * 0.03);
+      fill += (targetFill - fill) * ease(3.4);
+      var hasLiquid = fill > 0.035;
+      var lc = ease(fill < 0.08 ? 30 : rx ? 1.5 : 3);
+      look.c.lerp(target.c, lc); look.d += (target.d - look.d) * lc; look.t += (target.t - look.t) * lc;
+      var level = Math.max(0.19, LIQ_BASE + fill * LIQ_SPAN);
+      var boiling = hasLiquid && st.heatLevel > 0 && st.tempC > 92;
 
-      if (st.bench.length > 0) {
-        if ((st.running || st.done) && st.result) {
-          targetLiquidColor.set(st.result.color);
-        } else {
-          // Blend added bench colors (zero per-frame allocations)
-          tmpBlendedColor.set(st.bench[0].color);
-          for (var bi = 1; bi < st.bench.length; bi++) {
-            tmpItemColor.set(st.bench[bi].color);
-            tmpBlendedColor.lerp(tmpItemColor, 0.45);
-          }
-          targetLiquidColor.copy(tmpBlendedColor);
+      liquidMesh.visible = surfaceMesh.visible = liquidCaster.visible = hasLiquid;
+      if (hasLiquid) {
+        if (Math.abs(level - liqUniforms.uLevel.value) > 0.0005) {
+          var lp = liquidGeo.attributes.position;
+          for (var vi = liqN - 1; vi < lp.count; vi += liqN) lp.setY(vi, level);
+          lp.needsUpdate = true;
         }
-      } else {
-        targetLiquidColor.set("#38bdf8");
+        liquidCaster.scale.y = level - 0.06;
+        liquidCaster.position.y = 0.06 + (level - 0.06) / 2;
       }
-      currentLiquidColor.lerp(targetLiquidColor, 0.08);
+      vortexNow += ((st.stirRpm > 0 ? Math.min(0.34, level * 0.32) : 0) - vortexNow) * ease(2.5);
+      waveNow += (((pouring && pk > 0.28) ? 1.5 : boiling ? 1.8 : st.running ? 1 : st.stirRpm > 0 ? 0.5 : 0.08) - waveNow) * ease(4);
+      oilNow += ((hasOil && !rx && ids.length > 1 && liquids > 1 ? fill * LIQ_SPAN * 0.42 : 0) - oilNow) * ease(3);
+      liqUniforms.uColor.value.copy(look.c);
+      liqUniforms.uDens.value = look.d;
+      liqUniforms.uTurb.value = look.t;
+      liqUniforms.uLevel.value = level;
+      liqUniforms.uTime.value = t % 1000;
+      liqUniforms.uVortex.value = vortexNow;
+      liqUniforms.uWave.value = waveNow;
+      liqUniforms.uOil.value = oilNow;
+      causticSpot.material.color.copy(look.c);
+      causticSpot.material.opacity = hasLiquid ? (1 - look.t * 0.85) * (st.isLight ? 0.22 : 0.3) : 0;
 
-      if (currentFill > 0.02) {
-        var liqH = currentFill * (beakerHeight - 0.14);
-        liquidMesh.visible = true;
-        meniscusMesh.visible = true;
-        liquidMesh.scale.y = liqH;
-        liquidMesh.position.y = 0.06 + liqH / 2;
+      // 5. Burner
+      flameNow += ((st.heatLevel > 0 ? 1 : 0) - flameNow) * ease(7);
+      blueNow += ((st.heatLevel === 2 ? 1 : 0) - blueNow) * ease(5);
+      outerFlame.visible = innerFlame.visible = flameNow > 0.03;
+      flameUniforms.uTime.value = t % 1000;
+      flameUniforms.uBlue.value = blueNow;
+      flameUniforms.uPower.value = flameNow;
+      outerFlame.scale.set(1 + blueNow * 0.45, (0.68 + blueNow * 0.12) * flameNow, 1 + blueNow * 0.45);
+      innerFlame.scale.set(1, (0.2 + blueNow * 0.2) * flameNow, 1);
+      burnerLight.color.setRGB(1 - blueNow * 0.65, 0.55 + blueNow * 0.1, 0.18 + blueNow * 0.82);
+      burnerLight.intensity = flameNow * (1.3 + Math.sin(t * 24) * 0.12 + Math.sin(t * 37) * 0.08);
+      burnerSpot.material.color.copy(burnerLight.color);
+      burnerSpot.material.opacity = flameNow * 0.2;
+      gauzeMat.emissiveIntensity += ((st.heatLevel === 2 ? 1.5 : st.heatLevel === 1 ? 0.35 : 0) - gauzeMat.emissiveIntensity) * ease(0.9);
 
-        var waveY = 0;
-        if (st.stirRpm > 0 || st.running || pourAnimRef.current.active) {
-          waveY = Math.sin(t * 12) * 0.018;
+      // 6. Stir bar
+      if (st.stirRpm > 0) stirBar.rotation.y += dt * 26;
+
+      // 7. Solids
+      for (var sid in solidGroups) {
+        var sg = solidGroups[sid];
+        // With the electrodes on, the metals are the electrodes themselves
+        var on = st.bench.some(function(b) { return b.id === sid; }) && !(st.electrodesOn && (sid === "cu" || sid === "zn" || sid === "fe")) && waiting.indexOf(sid) <= 0;
+        if (on && !sg.visible) sg.position.y = 2.6;
+        sg.visible = on;
+        if (on && sg.position.y > 0) {
+          sg.position.y = Math.max(0, sg.position.y - dt * (hasLiquid && sg.position.y < level ? 2.2 : 6));
+          if (sg.position.y < level && hasLiquid) waveNow = Math.max(waveNow, 1.6);
         }
-        meniscusMesh.position.y = 0.06 + liqH + waveY;
-        liquidMat.color.copy(currentLiquidColor);
-        meniscusMat.color.copy(currentLiquidColor).offsetHSL(0, 0, 0.08);
+        var gone = rx && ((sid === "alum" && rx.id === "fitkari_water") || (sid === "al" && rx.id === "drain_cleaner_3") || (sid === "caco3" && rx.id === "acid_rain_marble"));
+        var want = gone ? (sid === "caco3" ? 0.72 : 0.45) : 1;
+        sg.scale.setScalar(sg.scale.x + (want - sg.scale.x) * ease(0.7));
+      }
+      rustNow += ((rx && rx.id === "rust_removal" ? 1 : 0) - rustNow) * ease(0.8);
+      nailMat.color.copy(rustC).lerp(ironC, rustNow);
+      nailMat.metalness = 0.35 + rustNow * 0.6; nailMat.roughness = 0.85 - rustNow * 0.5;
+      powderNow += ((dryPowder && !hasLiquid ? 1 : 0) - powderNow) * ease(3);
+      powderMesh.visible = powderNow > 0.03;
+      if (dryPowder) powderMat.color.copy(linOf(dryPowder.c));
+      powderMesh.scale.set(0.5 + powderNow * 0.5, powderNow, 0.5 + powderNow * 0.5);
+      sedNow += ((rx && rx.id === "fitkari_water" ? 1 : 0) - sedNow) * ease(0.6);
+      sedimentMesh.visible = sedNow > 0.03 && hasLiquid;
+      sedimentMesh.scale.y = Math.max(0.01, sedNow);
 
-        var isGlowing = (st.running || st.done) && st.result && (st.result.anim === "battery_led" || st.result.anim === "gas_toxic");
-        liquidMat.emissive.copy(currentLiquidColor);
-        liquidMat.emissiveIntensity = isGlowing ? 0.32 : (st.running ? 0.18 : 0.04);
-        rxnPointLight.color.copy(currentLiquidColor);
-        rxnPointLight.intensity = st.running ? 1.5 : (st.done && st.result ? 0.75 : 0.12);
-      } else {
-        liquidMesh.visible = false;
-        meniscusMesh.visible = false;
-        rxnPointLight.intensity = 0;
+      // Curds (paneer, soap): form in the liquid and float upward
+      curdNow += ((anim === "curdle" ? 1 : 0) - curdNow) * ease(anim === "curdle" ? 0.8 : 6);
+      curdInst.visible = curdNow > 0.02 && hasLiquid;
+      if (curdInst.visible) {
+        curdInst.userData.list.forEach(function(q, i) {
+          var g = Math.max(0, Math.min(1, (curdNow - q.at) * 3));
+          var y = 0.16 + (level - 0.24) * (1 - Math.pow(1 - q.h, 1 + curdNow * 1.6));
+          tmpDummy.position.set(q.x * Math.cos(t * 0.1) - q.z * Math.sin(t * 0.1), y + Math.sin(t * 0.8 + q.a) * 0.01, q.z * Math.cos(t * 0.1) + q.x * Math.sin(t * 0.1));
+          tmpDummy.rotation.set(q.a, q.a * 2, 0);
+          tmpDummy.scale.setScalar(Math.max(0.0001, q.s * g));
+          tmpDummy.updateMatrix();
+          curdInst.setMatrixAt(i, tmpDummy.matrix);
+        });
+        curdInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 4. Magnetic Stir Bar
-      if (st.stirRpm > 0) {
-        stirBar.rotation.y += dt * (st.stirRpm / 60) * 1.4;
+      // Foam eruption: climbs from the surface, domes over the rim, runs down the outside
+      var erupt = anim === "foam_erupt";
+      foamNow += ((erupt ? 1 : 0) - foamNow) * ease(erupt ? 0.85 : 6);
+      foamInst.visible = foamNow > 0.02;
+      if (foamInst.visible) {
+        foamMat.color.copy(linOf(rx && rx.id === "kitchen_volcano" ? "#f8d3e4" : "#fbf0cf"));
+        foamMat.emissive.copy(foamMat.color);
+        var climb = Math.min(1, foamNow / 0.55), dome = Math.max(0, Math.min(1, (foamNow - 0.42) / 0.3)), spill = Math.max(0, Math.min(1, (foamNow - 0.6) / 0.38));
+        foamInst.userData.list.forEach(function(q, i) {
+          var g = 0, y = 0;
+          if (q.part === 0) { y = level + (beakerHeight - level) * q.u; g = Math.max(0, Math.min(1, (climb - q.u) * 6)); }
+          else if (q.part === 1) { y = beakerHeight - 0.02 + q.u * 0.5 * dome; g = Math.min(1, dome * 1.6); }
+          else { y = beakerHeight + 0.02 - q.u * 1.5; g = Math.max(0, Math.min(1, (spill - q.u) * 5)); }
+          tmpDummy.position.set(q.x, y + Math.sin(t * 2.4 + i) * 0.008 * (st.running ? 1.8 : 0.4), q.z);
+          tmpDummy.rotation.set(0, 0, 0);
+          tmpDummy.scale.setScalar(Math.max(0.0001, q.s * g));
+          tmpDummy.updateMatrix();
+          foamInst.setMatrixAt(i, tmpDummy.matrix);
+        });
+        foamInst.instanceMatrix.needsUpdate = true;
       }
+      frostNow += ((anim === "endo_freeze" ? 1 : 0) - frostNow) * ease(1);
+      frostMesh.visible = frostNow > 0.01;
+      frostMat.opacity = frostNow * 0.85;
 
-      // 5. Sediment / Precipitate (Fitkari Water Cleaning, Paneer Curdle, Copper Plating)
-      var wantSediment = (st.done && st.result && (st.result.anim === "clean_clear" || st.result.anim === "curdle" || st.result.anim === "precipitate"));
-      currentSedimentOpacity += ((wantSediment ? 1 : 0) - currentSedimentOpacity) * 0.06;
-      if (currentSedimentOpacity > 0.03 && currentFill > 0.05) {
-        sedimentMesh.visible = true;
-        sedimentMat.opacity = currentSedimentOpacity * 0.92;
-        if (st.result && st.result.id === "fitkari_water") sedimentMat.color.set("#78350f");
-        else if (st.result && st.result.id === "milk_paneer") sedimentMat.color.set("#fef3c7");
-        else sedimentMat.color.set("#facc15");
-      } else {
-        sedimentMesh.visible = false;
-      }
-
-      // 6. Electrodes & 3D LED Bulb
+      // 8. Electrodes
       electrodeGroup.visible = st.electrodesOn;
       if (st.electrodesOn) {
-        var ledActive = (st.running || st.done) && st.result && st.result.anim === "battery_led";
-        var platingActive = (st.running || st.done) && st.result && st.result.anim === "plating";
-        ledBulbMat.emissiveIntensity = ledActive ? (1.8 + Math.sin(t * 10) * 0.35) : (st.running && st.result && st.result.needsElectrodes ? 0.8 : 0.0);
-        ledLight.intensity = ledActive ? 2.2 : 0;
-        cathodeMat.color.set(platingActive ? "#ea580c" : "#64748b");
+        var ledOn = anim === "battery_led" ? 1 : 0;
+        ledMat.emissiveIntensity += (ledOn * 2.6 - ledMat.emissiveIntensity) * ease(5);
+        ledLight.intensity = ledMat.emissiveIntensity * 0.6;
+        ledHalo.material.opacity = ledMat.emissiveIntensity * 0.26;
+        plateNow += ((anim === "plating" ? 1 : 0) - plateNow) * ease(0.8);
+        cathodeMat.color.copy(zincC).lerp(copperC, plateNow);
       }
 
-      // 7. 3D Pouring Reagent Animation
-      if (pourAnimRef.current.active) {
-        var elapsedPour = (now - pourAnimRef.current.startTime) / 1000;
-        if (elapsedPour > 0.75) {
-          pourAnimRef.current.active = false;
-          pourGroup.visible = false;
-        } else {
-          pourGroup.visible = true;
-          pourVialLiquidMat.color.set(pourAnimRef.current.color);
-          pourStreamMat.color.set(pourAnimRef.current.color);
-          pourGroup.rotation.z = Math.sin((elapsedPour / 0.75) * Math.PI) * 0.25;
-          pourStream.scale.x = Math.sin((elapsedPour / 0.75) * Math.PI);
-        }
+      // 9. Test tube
+      var pl = pouring && (REAL_LIFE_LOOKS[pouring.id] || REAL_LIFE_LOOKS.h2o);
+      pourGroup.visible = !!pl && pl.kind !== "solid";
+      if (pourGroup.visible) {
+        var tilt = Math.sin(Math.min(1, pk * 1.5) * Math.PI / 2) * (pk > 0.85 ? 1 - (pk - 0.85) * 3 : 1);
+        pourGroup.position.set(0.42, 2.5, 0.12);
+        pourTilt.rotation.z = 0.5 + tilt * 1.25;
+        pourMat.color.copy(linOf(pl.c));
+        pourMat.opacity = 0.35 + 0.6 * Math.max(pl.d || 0, pl.t || 0, pl.kind === "powder" ? 1 : 0);
+        pourMat.roughness = pl.kind === "powder" ? 1 : 0.08;
+        var left = 1 - Math.max(0, Math.min(1, (pk - 0.25) / 0.6));
+        tubeLiquid.visible = left > 0.04;
+        tubeLiquid.scale.set(1, Math.max(0.05, left), 1);
+        tubeLiquid.position.y = -0.55 + (1 - left) * 0.38;
+        var flow = Math.max(0, Math.min(1, (pk - 0.22) * 9)) * Math.max(0, Math.min(1, (0.9 - pk) * 9));
+        var bottom = (hasLiquid ? level : 0.08) - 2.5, len = -bottom * Math.min(1, Math.max(0, (pk - 0.22) * 6));
+        pourStream.visible = flow > 0.02;
+        pourStream.scale.set(flow, Math.max(0.01, len), flow);
+        pourStream.position.set(-0.07, -len / 2, 0);
       }
 
-      // 8. Particle Emission During Reaction / Heating / Electrolysis (Volumetric Smoke + Additive Sparks)
-      spawnAccum += dt;
-      var activeAnim = (st.running || st.done) && st.result ? st.result.anim : null;
-      var spawnInterval = isEco ? 0.08 : 0.045;
-      if (st.running && activeAnim && spawnAccum > spawnInterval) {
-        spawnAccum = 0;
-        var topY = Math.max(0.25, currentFill * (beakerHeight - 0.14));
-        if (activeAnim === "foam_erupt") {
-          spawnParticle("foam", st.result.color, topY * 0.75, maxParticlesCap);
-          if (!isEco) spawnParticle("foam", "#fed7aa", topY * 0.85, maxParticlesCap);
-          spawnSmoke3D("#fde68a", topY + 0.15, maxSmokeCap);
-          if (!isEco) {
-            spawnSpark3D("#fde047", topY + 0.1, maxSparkCap);
-            spawnSpark3D("#fb923c", topY + 0.12, maxSparkCap);
-          }
-        } else if (activeAnim === "gas_toxic") {
-          spawnSmoke3D(st.result.color, topY + 0.12, maxSmokeCap);
-          if (!isEco) spawnSpark3D(st.result.color, topY + 0.08, maxSparkCap);
-        } else if (activeAnim === "curdle" || activeAnim === "clean_clear") {
-          spawnParticle("crystal", "#fef3c7", topY * 0.9, maxParticlesCap);
-        } else if (activeAnim === "fizz" || activeAnim === "electrolysis" || activeAnim === "battery_led" || activeAnim === "plating") {
-          spawnParticle("bubble", st.result.color, 0.16, maxParticlesCap);
-          if (!isEco && Math.random() < 0.4) spawnSmoke3D("#e0f2fe", topY + 0.1, maxSmokeCap);
-        }
-      } else if (!st.running && st.heatLevel === 2 && currentFill > 0.1 && spawnAccum > 0.12) {
-        spawnAccum = 0;
-        spawnParticle("bubble", "#e0f2fe", 0.15, maxParticlesCap);
-        spawnSmoke3D("#e0f2fe", Math.max(0.5, currentFill * 1.6), maxSmokeCap);
-      } else if (!st.running && st.done && activeAnim === "gas_toxic" && spawnAccum > 0.16) {
-        spawnAccum = 0;
-        spawnSmoke3D(st.result.color, Math.max(0.4, currentFill * 1.5), maxSmokeCap);
-      } else if (!st.running && st.done && activeAnim === "foam_erupt" && spawnAccum > 0.18) {
-        spawnAccum = 0;
-        spawnSmoke3D("#fef3c7", Math.max(0.6, currentFill * 1.65), maxSmokeCap);
+      // 10. Bubbles and vapour
+      var cap = isEco ? 45 : particleCount, vCap = isEco ? 14 : 34;
+      var rate = 0, size = 0.018;
+      if (hasLiquid) {
+        if (anim === "fizz") rate = st.running ? 75 : 12;
+        else if (erupt) rate = st.running ? 60 : 8;
+        else if (anim === "gas_toxic") rate = st.running ? 40 : 10;
+        if (boiling && rate < 45) { rate = st.heatLevel === 2 ? 48 : 14; size = 0.034; }
       }
+      bubbleAcc += dt * rate;
+      while (bubbleAcc >= 1) { bubbleAcc -= 1; spawnInDisc(size, cap); }
+      if (hasLiquid && st.electrodesOn && (anim === "electrolysis" || anim === "battery_led") && Math.random() < dt * (anim === "electrolysis" ? 70 : 16)) {
+        // Hydrogen at the cathode, about as much chlorine at the anode
+        var side = Math.random() < 0.55 ? 0.38 : -0.38, ea = Math.random() * 6.283;
+        spawnBubble(side + Math.cos(ea) * 0.06, 0.28 + Math.random() * Math.max(0.05, level - 0.4), Math.sin(ea) * 0.06, 0.011, cap);
+      }
+      var vRate = 0, vColor = "#ffffff", heavy = false;
+      if (anim === "gas_toxic") { vRate = st.running ? 11 : 4; vColor = rx.color; heavy = true; }
+      else if (hasLiquid && st.tempC > 65) vRate = boiling ? 11 : 4;
+      vapourAcc += dt * vRate * (isEco ? 0.5 : 1);
+      while (vapourAcc >= 1) { vapourAcc -= 1; spawnVapour(vColor, level + 0.08, heavy, vCap); }
 
-      var activeCountFlag = false;
-
-      // Update active volumetric smoke sprites
+      var any = false;
       for (var smj = 0; smj < smokePool.length; smj++) {
         var sm = smokePool[smj];
         if (!sm.active) continue;
         sm.life += dt;
         if (sm.life >= sm.maxLife) { sm.active = false; sm.sprite.visible = false; continue; }
-        activeCountFlag = true;
-        var smp = sm.life / sm.maxLife;
-        sm.sprite.position.x += (sm.vx + Math.sin(t * 2.2 + smj) * 0.18) * dt;
-        sm.sprite.position.y += sm.vy * dt;
-        sm.sprite.position.z += sm.vz * dt;
-        sm.mat.rotation += sm.rotSpeed * dt;
-        sm.sprite.scale.setScalar(sm.baseScale * (1 + smp * 1.85));
-        sm.mat.opacity = Math.sin(smp * Math.PI) * 0.62;
+        any = true;
+        var sp = sm.life / sm.maxLife, pos = sm.sprite.position;
+        if (sm.heavy && pos.y > beakerHeight + 0.1) {
+          // Chlorine and chloramine are heavier than air: they roll over the rim and sink
+          pos.x += Math.cos(sm.a) * dt * 0.75; pos.z += Math.sin(sm.a) * dt * 0.75; sm.vy -= dt * 0.75;
+        } else if (!sm.heavy && pos.y > beakerHeight) { pos.x += Math.sin(t * 1.4 + smj) * dt * 0.25; }
+        pos.y += sm.vy * dt;
+        sm.sprite.material.rotation += sm.spin * dt;
+        sm.sprite.scale.setScalar(sm.size * (1 + sp * 1.6));
+        sm.sprite.material.opacity = Math.sin(sp * Math.PI) * (sm.heavy ? 0.8 : 0.42);
       }
 
-      // Update additive golden sparks
-      for (var skj = 0; skj < sparkPool.length; skj++) {
-        var sk = sparkPool[skj];
-        if (!sk.active) continue;
-        sk.life += dt;
-        if (sk.life >= sk.maxLife) { sk.active = false; sk.sprite.visible = false; continue; }
-        activeCountFlag = true;
-        var skp = sk.life / sk.maxLife;
-        sk.sprite.position.x += sk.vx * dt;
-        sk.sprite.position.y += sk.vy * dt;
-        sk.sprite.position.z += sk.vz * dt;
-        sk.vy -= 2.4 * dt;
-        sk.sprite.scale.setScalar(sk.baseScale * (1 - skp * 0.55));
-        sk.mat.opacity = (1 - skp) * 0.95;
-      }
-
-      // Update consolidated InstancedMesh particles (single draw call)
       var instCount = 0;
-      for (var j = 0; j < particleData.length; j++) {
-        var pt = particleData[j];
-        if (!pt.active) continue;
-        pt.life += dt;
-        if (pt.life >= pt.maxLife) {
-          pt.active = false;
-          continue;
-        }
-        var prog = pt.life / pt.maxLife;
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-        pt.z += pt.vz * dt;
-        var sFactor = pt.scale;
-        if (pt.mode === "foam") sFactor *= (1 + prog * 0.85) * (1 - prog * 0.35);
-        else if (pt.mode === "gas_toxic") sFactor *= (1 + prog * 1.2) * (1 - prog * 0.4);
-        else sFactor *= (1 - prog * 0.5);
-
-        tmpDummy.position.set(pt.x, pt.y, pt.z);
-        tmpDummy.scale.setScalar(Math.max(0.01, sFactor));
+      for (var j = 0; j < bubbles.length; j++) {
+        var b = bubbles[j];
+        if (!b.active) continue;
+        if (b.y < level - b.s * 0.4) { b.y += b.v * dt; b.x += Math.sin(t * 9 + b.ph) * dt * 0.06; b.s *= 1 + dt * 0.35; }
+        else { b.y = level - b.s * 0.25; b.top += dt; if (b.top > b.hold) { b.active = false; continue; } }
+        any = true;
+        tmpDummy.position.set(b.x, b.y, b.z);
+        tmpDummy.rotation.set(0, 0, 0);
+        tmpDummy.scale.setScalar(b.s);
         tmpDummy.updateMatrix();
-        particleInst.setMatrixAt(instCount, tmpDummy.matrix);
-        tmpColor.setRGB(pt.r, pt.g, pt.b);
-        particleInst.setColorAt(instCount, tmpColor);
-        instCount++;
+        bubbleInst.setMatrixAt(instCount++, tmpDummy.matrix);
       }
-      particleInst.count = instCount;
-      if (instCount > 0) {
-        activeCountFlag = true;
-        particleInst.instanceMatrix.needsUpdate = true;
-        if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
-      }
-      anyActiveParticles = activeCountFlag;
+      bubbleInst.count = instCount;
+      if (instCount) bubbleInst.instanceMatrix.needsUpdate = true;
+      anyActiveParticles = any;
 
       renderer.render(scene, camera);
     }
@@ -12591,8 +12913,9 @@ function ThreeRealLabStage(props) {
             }
           }
         });
-        if (cloudTex && cloudTex.dispose) cloudTex.dispose();
-        if (sparkTex && sparkTex.dispose) sparkTex.dispose();
+        ownTextures.forEach(function(tx) { tx.dispose(); });
+        envTarget.dispose();
+        if (props.captureRef) props.captureRef.current = null;
         renderer.dispose();
       } catch (e) {}
     };
@@ -12644,14 +12967,14 @@ function ThreeRealLabStage(props) {
       style={{
         position: "relative",
         width: "100%",
-        height: 295,
+        height: 325,
         borderRadius: 16,
         overflow: "hidden",
         touchAction: "pan-y",
         cursor: "grab",
         background: isLight
-          ? "radial-gradient(circle at 50% 35%, #dbeafe 0%, #bfdbfe 45%, #94a3b8 100%)"
-          : "radial-gradient(circle at 50% 35%, #111c36 0%, #070b18 65%, #03050c 100%)",
+          ? "linear-gradient(to bottom, #dfe7ee 0%, #f3f6f8 48%, #cfd7de 100%)"
+          : "radial-gradient(circle at 42% 34%, #33414f 0%, #18212b 48%, #0a0e13 100%)",
         border: "1.5px solid " + (result && result.safety === "danger" ? "#ef4444" : "rgba(0,229,255,0.35)"),
         boxShadow: result && result.safety === "danger"
           ? "0 0 28px rgba(239,68,68,0.35), inset 0 0 24px rgba(239,68,68,0.18)"
@@ -12669,7 +12992,7 @@ function ThreeRealLabStage(props) {
 
       {/* Top-Left 3D Engine Badge */}
       <div style={{ position: "absolute", top: 10, left: 10, display: "flex", gap: 6, alignItems: "center", pointerEvents: "none" }}>
-        <span style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.78)", border: "1px solid rgba(0,229,255,0.45)", color: "#00e5ff", fontSize: 9, fontWeight: 900, letterSpacing: "0.06em" }}>
+        <span data-dark="1" style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.78)", border: "1px solid rgba(0,229,255,0.45)", color: "#00e5ff", fontSize: 11, fontWeight: 900, letterSpacing: "0.06em" }}>
           3D WEBGL LAB • DRAG TO ORBIT
         </span>
       </div>
@@ -12680,27 +13003,27 @@ function ThreeRealLabStage(props) {
         onTouchStart={function(e){ e.stopPropagation(); }}
         style={{ position: "absolute", top: 8, right: 8, display: "flex", gap: 4 }}
       >
-        <button onClick={function(){ zoomCamera(-0.7); }} title="Zoom In" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>+</button>
-        <button onClick={function(){ zoomCamera(0.7); }} title="Zoom Out" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>−</button>
-        <button onClick={resetCamera} title="Reset 3D View" style={{ padding: "0 7px", height: 26, borderRadius: 6, border: "1px solid rgba(0,229,255,0.35)", background: "rgba(10,14,28,0.78)", color: "#00e5ff", fontSize: 10, fontWeight: 800, cursor: "pointer" }}>↺</button>
+        <button data-dark="1" onClick={function(){ zoomCamera(-0.7); }} title="Zoom In" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>+</button>
+        <button data-dark="1" onClick={function(){ zoomCamera(0.7); }} title="Zoom Out" style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(10,14,28,0.78)", color: "#e2e8f0", fontSize: 13, fontWeight: 900, cursor: "pointer" }}>−</button>
+        <button data-dark="1" onClick={resetCamera} title="Reset 3D View" style={{ padding: "0 7px", height: 26, borderRadius: 6, border: "1px solid rgba(0,229,255,0.35)", background: "rgba(10,14,28,0.78)", color: "#00e5ff", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>↺</button>
       </div>
 
       {/* Danger Hazard Banner if Toxic Gas */}
       {result && result.safety === "danger" && (
-        <div style={{ position: "absolute", top: 38, left: "50%", transform: "translateX(-50%)", padding: "4px 12px", borderRadius: 99, background: "rgba(220,38,38,0.92)", color: "#fff", fontSize: 10, fontWeight: 900, letterSpacing: "0.06em", whiteSpace: "nowrap", boxShadow: "0 0 16px rgba(239,68,68,0.8)", pointerEvents: "none" }}>
+        <div style={{ position: "absolute", top: 38, left: "50%", transform: "translateX(-50%)", padding: "4px 12px", borderRadius: 99, background: "rgba(220,38,38,0.92)", color: "#fff", fontSize: 11, fontWeight: 900, letterSpacing: "0.06em", whiteSpace: "nowrap", boxShadow: "0 0 16px rgba(239,68,68,0.8)", pointerEvents: "none" }}>
           ☠️ TOXIC GAS ALERT — NEVER MIX AT HOME!
         </div>
       )}
 
       {/* Bottom-Left Live Vessel Telemetry */}
       <div style={{ position: "absolute", bottom: 8, left: 10, display: "flex", gap: 6, pointerEvents: "none" }}>
-        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: props.tempC > 60 ? "#fb923c" : props.tempC < 12 ? "#38bdf8" : "#e2e8f0" }}>
+        <div data-dark="1" style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 11, fontWeight: 800, color: props.tempC > 60 ? "#fb923c" : props.tempC < 12 ? "#38bdf8" : "#e2e8f0" }}>
           🌡️ {props.tempC.toFixed(0)}°C
         </div>
-        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: pHColor(props.livePH) }}>
+        <div data-dark="1" style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 11, fontWeight: 800, color: pHColor(props.livePH) }}>
           pH {props.livePH.toFixed(1)}
         </div>
-        <div style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 10, fontWeight: 800, color: "#94a3b8" }}>
+        <div data-dark="1" style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(6,10,22,0.82)", border: "1px solid rgba(255,255,255,0.14)", fontSize: 11, fontWeight: 800, color: "#94a3b8" }}>
           {bench.length}/4
         </div>
       </div>
@@ -12708,12 +13031,12 @@ function ThreeRealLabStage(props) {
       {/* Bottom-Right Electrodes / Burner Status */}
       <div style={{ position: "absolute", bottom: 8, right: 10, display: "flex", gap: 4, pointerEvents: "none" }}>
         {heatLevel > 0 && (
-          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(249,115,22,0.22)", border: "1px solid #f97316", color: "#fdba74", fontSize: 9, fontWeight: 900 }}>
+          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(249,115,22,0.22)", border: "1px solid #f97316", color: "#fdba74", fontSize: 11, fontWeight: 900 }}>
             🔥 {heatLevel === 2 ? "800°C" : "350°C"}
           </span>
         )}
         {electrodesOn && (
-          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(0,230,118,0.18)", border: "1px solid #00e676", color: "#00e676", fontSize: 9, fontWeight: 900 }}>
+          <span style={{ padding: "3px 7px", borderRadius: 6, background: "rgba(0,230,118,0.18)", border: "1px solid #00e676", color: "#00e676", fontSize: 11, fontWeight: 900 }}>
             ⚡ DC ON
           </span>
         )}
@@ -12747,8 +13070,6 @@ function RealLabView(props) {
   var [done, setDone] = useState(false);
   var [reactionStage, setReactionStage] = useState(0); // 0=idle, 1=mixing, 2=peak, 3=settled
   var [result, setResult] = useState(null);
-  var [pourTick, setPourTick] = useState(0);
-  var [pourColor, setPourColor] = useState("#38bdf8");
   var [tagFilter, setTagFilter] = useState("All");
   var [showRecipes, setShowRecipes] = useState(true);
   var [snapToast, setSnapToast] = useState("");
@@ -12795,6 +13116,8 @@ function RealLabView(props) {
   if ((running || done) && result && typeof result.tempDelta === "number") {
     targetTempC = Math.max(1, targetTempC + result.tempDelta);
   }
+  // Watery mixtures cannot get hotter than their boiling point
+  if (bench.length > 0) targetTempC = Math.min(heatLevel === 1 ? 72 : 100, targetTempC);
   var [displayTempC, setDisplayTempC] = useState(25);
   var displayTempRef = useRef(25);
   useEffect(function() {
@@ -12845,8 +13168,6 @@ function RealLabView(props) {
     }
     if (bench.length >= 4) return;
     setBench(function(prev){ return prev.concat(item); });
-    setPourColor(item.color);
-    setPourTick(function(n){ return n + 1; });
     setResult(null);
     setDone(false);
     setReactionStage(0);
@@ -12888,8 +13209,6 @@ function RealLabView(props) {
     setDone(false);
     setRunning(false);
     setReactionStage(0);
-    setPourColor(loaded[0] ? loaded[0].color : "#38bdf8");
-    setPourTick(function(n){ return n + 1; });
     playBeep("pour");
   }
 
@@ -12918,8 +13237,6 @@ function RealLabView(props) {
     setDone(false);
     setResult(rxn);
     setReactionStage(1);
-    setPourColor(rxn.color || "#38bdf8");
-    setPourTick(function(n){ return n + 1; });
     playBeep("pour");
 
     // Stage 2: Peak Reaction (1.0s)
@@ -12946,11 +13263,10 @@ function RealLabView(props) {
       setReactionStage(3);
       setRunning(false);
       setDone(true);
-      var isNew = discovered.indexOf(rxn.id) === -1;
       setDiscovered(function(prev) {
         return prev.indexOf(rxn.id) !== -1 ? prev : prev.concat(rxn.id);
       });
-      if (isNew && props.awardXP) {
+      if (props.awardXP) {
         props.awardXP(50, "reallab:" + rxn.id, "3D Lab: " + rxn.name);
       }
       if (rxn.safety !== "safe" && props.ppeEnabled && props.awardXP) {
@@ -13001,7 +13317,9 @@ function RealLabView(props) {
       ctx.font = "16px sans-serif";
       ctx.fillText("Temp: " + displayTempC.toFixed(0) + "°C   |   pH: " + livePH.toFixed(1) + "   |   Vessel: " + bench.length + "/4", 36, 84);
 
-      ctx.drawImage(img, 36, 104, cw - 72, 440);
+      var fit = Math.max((cw - 72) / img.width, 440 / img.height);
+      var srcW = (cw - 72) / fit, srcH = 440 / fit;
+      ctx.drawImage(img, (img.width - srcW) / 2, (img.height - srcH) / 2, srcW, srcH, 36, 104, cw - 72, 440);
       ctx.strokeStyle = "rgba(0,229,255,0.4)";
       ctx.lineWidth = 2;
       ctx.strokeRect(36, 104, cw - 72, 440);
@@ -13071,7 +13389,7 @@ function RealLabView(props) {
           <div style={{ fontSize: 14, fontWeight: 900, color: "#00e5ff", letterSpacing: "0.04em" }}>
             🔬 3D REAL LIFE LAB
           </div>
-          <div style={{ fontSize: 10, color: T.textDim }}>
+          <div style={{ fontSize: 11, color: T.textDim }}>
             {discovered.length}/{REAL_LIFE_RXNS.length} Real-Life Experiments Discovered
           </div>
         </div>
@@ -13084,7 +13402,7 @@ function RealLabView(props) {
                 border: "1px solid " + (props.ppeEnabled ? "#00e676" : "#ef4444"),
                 background: props.ppeEnabled ? "rgba(0,230,118,0.14)" : "rgba(239,68,68,0.14)",
                 color: props.ppeEnabled ? "#00e676" : "#f87171",
-                fontSize: 10, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
+                fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
               }}
             >
               🥽 {props.ppeEnabled ? "PPE" : "NO PPE"}
@@ -13096,7 +13414,7 @@ function RealLabView(props) {
             style={{
               padding: "5px 8px", borderRadius: 99,
               border: "1px solid rgba(56,189,248,0.45)", background: "rgba(56,189,248,0.12)",
-              color: "#7dd3fc", fontSize: 10, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
+              color: "#7dd3fc", fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
             }}
           >
             📸 SNAP
@@ -13107,7 +13425,7 @@ function RealLabView(props) {
             style={{
               padding: "5px 8px", borderRadius: 99,
               border: "1px solid rgba(168,85,247,0.45)", background: quality === "hd" ? "rgba(168,85,247,0.16)" : T.surfaceAlt,
-              color: quality === "hd" ? "#d8b4fe" : T.textDim, fontSize: 10, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
+              color: quality === "hd" ? "#d8b4fe" : T.textDim, fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit"
             }}
           >
             {quality === "hd" ? "✨ HD" : "⚡ ECO"}
@@ -13120,7 +13438,7 @@ function RealLabView(props) {
               border: "1px solid rgba(0,230,118,0.45)",
               background: "rgba(0,230,118,0.12)",
               color: "#00e676",
-              fontSize: 10,
+              fontSize: 11,
               fontWeight: 900,
               cursor: "pointer",
               fontFamily: "inherit"
@@ -13160,7 +13478,7 @@ function RealLabView(props) {
               }}
             >
               <span style={{ fontSize: 15 }}>{m.icon}</span>
-              <span style={{ fontSize: 9, fontWeight: 800, whiteSpace: "nowrap" }}>{m.label}</span>
+              <span style={{ fontSize: 11, fontWeight: 800, whiteSpace: "nowrap" }}>{m.label}</span>
             </button>
           );
         })}
@@ -13177,8 +13495,6 @@ function RealLabView(props) {
         heatLevel={heatLevel}
         stirRpm={stirRpm}
         electrodesOn={electrodesOn}
-        pourTick={pourTick}
-        pourColor={pourColor}
         tempC={displayTempC}
         livePH={livePH}
         quality={quality}
@@ -13203,7 +13519,7 @@ function RealLabView(props) {
                   padding: "5px 6px",
                   borderRadius: 8,
                   textAlign: "center",
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: 900,
                   border: "1px solid " + (isCur ? "#00e5ff" : isPast ? "rgba(0,230,118,0.45)" : T.borderSoft),
                   background: isCur ? "rgba(0,229,255,0.16)" : isPast ? "rgba(0,230,118,0.10)" : T.surfaceAlt,
@@ -13246,7 +13562,7 @@ function RealLabView(props) {
         {bench.length > 0 && (
           <button
             onClick={clearBench}
-            style={{ marginLeft: "auto", padding: "4px 9px", borderRadius: 99, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.12)", color: "#f87171", fontSize: 10, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}
+            style={{ marginLeft: "auto", padding: "4px 9px", borderRadius: 99, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.12)", color: "#f87171", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}
           >
             Empty Beaker
           </button>
@@ -13276,8 +13592,8 @@ function RealLabView(props) {
             <span style={{ width: 2, height: 9, background: heatLevel === 2 ? "#38bdf8" : heatLevel === 1 ? "#f97316" : "#94a3b8", borderRadius: 2, transform: "translateY(-3px)" }} />
           </span>
           <div style={{ lineHeight: 1.15 }}>
-            <div style={{ fontSize: 9, opacity: 0.8, fontWeight: 800 }}>BURNER DIAL</div>
-            <div style={{ fontSize: 10, fontWeight: 900 }}>
+            <div style={{ fontSize: 11, opacity: 0.8, fontWeight: 800 }}>BURNER DIAL</div>
+            <div style={{ fontSize: 11, fontWeight: 900 }}>
               {heatLevel === 0 ? "OFF" : heatLevel === 1 ? "YELLOW" : "BLUE ROAR"}
             </div>
           </div>
@@ -13291,7 +13607,7 @@ function RealLabView(props) {
             background: electrodesOn ? "rgba(0,230,118,0.16)" : T.surfaceAlt,
             border: "1.5px solid " + (electrodesOn ? "#00e676" : T.borderSoft),
             color: electrodesOn ? "#00e676" : T.textDim,
-            fontSize: 10, fontWeight: 900
+            fontSize: 11, fontWeight: 900
           }}
         >
           ⚡ {electrodesOn ? "DC: ON" : "DC: OFF"}
@@ -13305,7 +13621,7 @@ function RealLabView(props) {
             background: stirRpm > 0 ? "rgba(168,85,247,0.18)" : T.surfaceAlt,
             border: "1.5px solid " + (stirRpm > 0 ? "#a855f7" : T.borderSoft),
             color: stirRpm > 0 ? "#d8b4fe" : T.textDim,
-            fontSize: 10, fontWeight: 900
+            fontSize: 11, fontWeight: 900
           }}
         >
           🌀 {stirRpm > 0 ? "600 RPM" : "STIR: OFF"}
@@ -13370,7 +13686,7 @@ function RealLabView(props) {
         }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
             <div>
-              <div style={{ fontSize: 10, fontWeight: 900, color: result.safety === "danger" ? "#f87171" : "#00e5ff", letterSpacing: "0.06em" }}>
+              <div style={{ fontSize: 11, fontWeight: 900, color: result.safety === "danger" ? "#f87171" : "#00e5ff", letterSpacing: "0.06em" }}>
                 {result.category.toUpperCase()}
               </div>
               <h3 style={{ margin: "2px 0 0", fontSize: 15, fontWeight: 900, color: T.text }}>
@@ -13378,7 +13694,7 @@ function RealLabView(props) {
               </h3>
             </div>
             <span style={{
-              padding: "3px 8px", borderRadius: 6, fontSize: 9, fontWeight: 900,
+              padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 900,
               background: result.safety === "danger" ? "#ef4444" : result.safety === "caution" ? "rgba(245,158,11,0.2)" : "rgba(0,230,118,0.18)",
               color: result.safety === "danger" ? "#fff" : result.safety === "caution" ? "#fbbf24" : "#00e676"
             }}>
@@ -13391,12 +13707,12 @@ function RealLabView(props) {
           </div>
 
           <div style={{ marginTop: 8 }}>
-            <div style={{ fontSize: 10, fontWeight: 900, color: "#93c5fd" }}>{isHi ? "विज्ञान (Science):" : "What Happened:"}</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: "#93c5fd" }}>{isHi ? "विज्ञान (Science):" : "What Happened:"}</div>
             <p style={{ margin: "2px 0 0", fontSize: 12, lineHeight: 1.45, color: T.text }}>{isHi ? result.explainHi : result.explain}</p>
           </div>
 
           <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "rgba(0,230,118,0.08)", border: "1px solid rgba(0,230,118,0.25)" }}>
-            <div style={{ fontSize: 10, fontWeight: 900, color: "#00e676" }}>🌍 {isHi ? "असली जिंदगी में उपयोग / फायदा:" : "REAL-LIFE USE & BENEFIT:"}</div>
+            <div style={{ fontSize: 11, fontWeight: 900, color: "#00e676" }}>🌍 {isHi ? "असली जिंदगी में उपयोग / फायदा:" : "REAL-LIFE USE & BENEFIT:"}</div>
             <p style={{ margin: "2px 0 0", fontSize: 12, lineHeight: 1.45, color: T.text }}>{isHi ? result.realLifeHi : result.realLife}</p>
           </div>
 
@@ -13416,7 +13732,7 @@ function RealLabView(props) {
                 key={tg}
                 onClick={function(){ setTagFilter(tg); playTick(); }}
                 style={{
-                  padding: "4px 10px", borderRadius: 99, fontSize: 10, fontWeight: 800,
+                  padding: "4px 10px", borderRadius: 99, fontSize: 11, fontWeight: 800,
                   border: "1px solid " + (active ? "#00e5ff" : T.borderSoft),
                   background: active ? "rgba(0,229,255,0.16)" : T.surfaceAlt,
                   color: active ? "#00e5ff" : T.textDim,
@@ -13448,11 +13764,11 @@ function RealLabView(props) {
                 }}
               >
                 {selected && (
-                  <span style={{ position: "absolute", top: 2, right: 3, fontSize: 9, color: "#00e5ff", fontWeight: 900 }}>✓</span>
+                  <span style={{ position: "absolute", top: 2, right: 3, fontSize: 11, color: "#00e5ff", fontWeight: 900 }}>✓</span>
                 )}
                 <span style={{ fontSize: 17 }}>{item.icon}</span>
-                <span style={{ fontSize: 10, fontWeight: 800, color: item.color, textAlign: "center", lineHeight: 1.1 }}>{item.name}</span>
-                <span style={{ fontSize: 8, color: T.textMute }}>{item.formula}</span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: item.color, textAlign: "center", lineHeight: 1.1 }}>{item.name}</span>
+                <span style={{ fontSize: 11, color: T.textMute }}>{item.formula}</span>
               </button>
             );
           })}
@@ -13495,7 +13811,7 @@ function RealLabView(props) {
                         {isFound ? "✅ " : ""}{isHi ? rxn.nameHi : rxn.name}
                       </span>
                     </div>
-                    <div style={{ fontSize: 10, color: T.textDim, marginTop: 2 }}>
+                    <div style={{ fontSize: 11, color: T.textDim, marginTop: 2 }}>
                       {rxn.r.map(function(id){
                         var it = REAL_LIFE_ITEMS.find(function(x){return x.id===id});
                         return it ? (it.icon + " " + it.name) : id;
@@ -13504,7 +13820,7 @@ function RealLabView(props) {
                       {rxn.needsElectrodes ? " + ⚡ Electrodes" : ""}
                     </div>
                   </div>
-                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "rgba(0,229,255,0.14)", color: "#00e5ff", fontSize: 9, fontWeight: 900, flexShrink: 0 }}>
+                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "rgba(0,229,255,0.14)", color: "#00e5ff", fontSize: 11, fontWeight: 900, flexShrink: 0 }}>
                     LOAD 3D
                   </span>
                 </div>
@@ -13542,10 +13858,10 @@ function saveLastExperiment(data) {
 
 function getEffectiveStreak(career) {
   var dc = (career && career.dailyChecklist) || {};
-  var streak = Number(dc.streak) || 0;
-  var today = getTodayDateKey();
-  if (dc.lastCompletedDate === today && streak < 1) return 1;
-  return streak;
+  var last = dc.lastCompletedDate;
+  // A streak survives until a full day is missed
+  if (!last || (last !== getTodayDateKey() && last !== getYesterdayDateKey())) return 0;
+  return Number(dc.streak) || 0;
 }
 
 const GUIDED_TOUR_STEPS = [
@@ -13665,7 +13981,7 @@ function GuidedTourOverlay(props) {
 
   if (completeBadge) {
     return (
-      <div style={{ position: "fixed", inset: 0, zIndex: 9992, background: "rgba(5,8,17,0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div data-dark="1" style={{ position: "fixed", inset: 0, zIndex: 9992, background: "rgba(5,8,17,0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
         <div style={{ width: "100%", maxWidth: 320, borderRadius: 20, padding: "24px 20px", textAlign: "center", background: "linear-gradient(160deg, rgba(11,18,34,0.97), rgba(6,28,36,0.97))", border: "1.5px solid rgba(0,230,118,0.6)", boxShadow: "0 18px 48px rgba(0,0,0,0.6), 0 0 36px rgba(0,230,118,0.28)", animation: "popIn 0.35s cubic-bezier(0.22,1,0.36,1)" }}>
           <div style={{ fontSize: 44, marginBottom: 8 }}>🏆</div>
           <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: "0.1em", color: "#00e676", marginBottom: 4 }}>TUTORIAL COMPLETE</div>
@@ -13684,7 +14000,7 @@ function GuidedTourOverlay(props) {
 
   if (waiting) {
     return (
-      <div style={{ position: "fixed", bottom: 92, left: "50%", transform: "translateX(-50%)", zIndex: 9990, pointerEvents: "none", padding: "8px 16px", borderRadius: 999, background: "rgba(5,8,17,0.92)", border: "1.5px solid #38bdf8", boxShadow: "0 0 24px rgba(56,189,248,0.45)", color: "#e0f2fe", fontSize: 12, fontWeight: 800, whiteSpace: "nowrap", animation: "toastPop 0.25s ease-out" }}>
+      <div data-dark="1" style={{ position: "fixed", bottom: 92, left: "50%", transform: "translateX(-50%)", zIndex: 9990, pointerEvents: "none", padding: "8px 16px", borderRadius: 999, background: "rgba(5,8,17,0.92)", border: "1.5px solid #38bdf8", boxShadow: "0 0 24px rgba(56,189,248,0.45)", color: "#e0f2fe", fontSize: 12, fontWeight: 800, whiteSpace: "nowrap", animation: "toastPop 0.25s ease-out" }}>
         ✨ Watch the reaction unfold...
       </div>
     );
@@ -13712,7 +14028,7 @@ function GuidedTourOverlay(props) {
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 9985, pointerEvents: "none" }}>
+    <div data-dark="1" style={{ position: "fixed", inset: 0, zIndex: 9985, pointerEvents: "none" }}>
       {/* Dimmed backdrop with real SVG mask cutout */}
       <svg width={vp.w} height={vp.h} style={{ position: "fixed", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}>
         <defs>
@@ -13787,7 +14103,7 @@ function GuidedTourOverlay(props) {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-          <span className="font-mono" style={{ fontSize: 10, fontWeight: 900, letterSpacing: "0.08em", color: "#00e676", background: "rgba(0,230,118,0.14)", border: "1px solid rgba(0,230,118,0.35)", padding: "2px 8px", borderRadius: 999 }}>
+          <span className="font-mono" style={{ fontSize: 11, fontWeight: 900, letterSpacing: "0.08em", color: "#00e676", background: "rgba(0,230,118,0.14)", border: "1px solid rgba(0,230,118,0.35)", padding: "2px 8px", borderRadius: 999 }}>
             STEP {stepIdx + 1} / {steps.length}
           </span>
           <button
@@ -13883,17 +14199,17 @@ function SmartStreakHeroCard(props) {
               padding: "3px 8px", borderRadius: 999,
               background: streak > 0 ? "rgba(251,191,36,0.16)" : "rgba(148,163,184,0.12)",
               border: "1px solid " + (streak > 0 ? "rgba(251,191,36,0.5)" : "rgba(148,163,184,0.25)"),
-              fontSize: 10.5, fontWeight: 900, color: streak > 0 ? "#fbbf24" : T.textDim
+              fontSize: 11, fontWeight: 900, color: streak > 0 ? "#fbbf24" : T.textDim
             }}
           >
             <span>🔥</span>
             <span className="tabular-nums">{streak}d</span>
           </span>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 10.5, fontWeight: 800, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {nextCase ? ("Next: " + nextCase.title) : (spotlight && spotlight.element ? ("Spotlight: " + spotlight.element.name) : "Ready for discovery!")}
             </div>
-            <div style={{ fontSize: 9.5, color: T.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <div style={{ fontSize: 11, color: T.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {spotlight && spotlight.quest ? spotlight.quest.text : "Mix any 2 chemicals below to begin."}
             </div>
           </div>
@@ -13907,7 +14223,7 @@ function SmartStreakHeroCard(props) {
                 minHeight: 32, padding: "0 10px", borderRadius: 999,
                 border: "1px solid rgba(0,230,118,0.45)",
                 background: "rgba(0,230,118,0.14)", color: "#00e676",
-                fontSize: 10, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap"
+                fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap"
               }}
             >
               ▶ Resume
@@ -13934,22 +14250,22 @@ function SmartStreakHeroCard(props) {
             {nextCase && (
               <button
                 onClick={function() { props.onLaunchMission(nextCase); playBeep("tick"); }}
-                style={{ flex: 1, minWidth: 140, minHeight: 36, padding: "6px 10px", borderRadius: 10, border: "1px solid rgba(56,189,248,0.38)", background: "rgba(56,189,248,0.12)", color: "#38bdf8", fontSize: 10.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}
+                style={{ flex: 1, minWidth: 140, minHeight: 36, padding: "6px 10px", borderRadius: 10, border: "1px solid rgba(56,189,248,0.38)", background: "rgba(56,189,248,0.12)", color: "#38bdf8", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}
               >
                 🗂 Open Case: {nextCase.title}
               </button>
             )}
             <button
               onClick={props.onOpenSpotlight}
-              style={{ flex: 1, minWidth: 120, minHeight: 36, padding: "6px 10px", borderRadius: 10, border: "1px solid rgba(0,230,118,0.32)", background: "rgba(0,230,118,0.1)", color: "#00e676", fontSize: 10.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}
+              style={{ flex: 1, minWidth: 120, minHeight: 36, padding: "6px 10px", borderRadius: 10, border: "1px solid rgba(0,230,118,0.32)", background: "rgba(0,230,118,0.1)", color: "#00e676", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}
             >
               ✨ {spotlight && spotlight.element ? ("Today: " + spotlight.element.s + " " + spotlight.element.name) : "Daily Spotlight"}
             </button>
           </div>
           {lastExp && (
-            <div style={{ fontSize: 10, color: T.textDim, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ fontSize: 11, color: T.textDim, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span>Last session: <strong style={{ color: T.text }}>{lastExp.label || lastExp.tab}</strong></span>
-              <button onClick={props.onResume} style={{ background: "transparent", border: "none", color: "#00e676", fontSize: 10, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>Continue →</button>
+              <button onClick={props.onResume} style={{ background: "transparent", border: "none", color: "#00e676", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>Continue →</button>
             </div>
           )}
         </div>
@@ -13965,7 +14281,7 @@ function SettingsSheetModal(props) {
       <div onClick={function(e) { e.stopPropagation(); }} style={{ width: "100%", maxWidth: 460, borderRadius: "20px 20px 0 0", padding: "16px 16px calc(20px + var(--safe-bottom))", background: T.isLight ? "#f8fafc" : "#0b1222", borderTop: "1.5px solid rgba(56,189,248,0.38)", boxShadow: "0 -12px 40px rgba(0,0,0,0.5)", animation: "tabFadeUp 0.22s ease-out" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: T.text }}>Lab Settings & Quick Actions</div>
-          <button onClick={props.onClose} style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid " + T.borderSoft, background: T.surfaceAlt, color: T.textDim, fontSize: 14, cursor: "pointer" }}>✕</button>
+          <button aria-label="Close" onClick={props.onClose} style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid " + T.borderSoft, background: T.surfaceAlt, color: T.textDim, fontSize: 14, cursor: "pointer" }}>✕</button>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
@@ -13997,6 +14313,14 @@ function SettingsSheetModal(props) {
         >
           {props.isPro ? "👑 Lab Craft PRO Active" : "👑 Upgrade to Lab Craft PRO (Ad-Free)"}
         </button>
+        {isAdPrivacyOptionsRequired() && (
+          <button
+            onClick={function() { props.onClose(); window.Android.showPrivacyOptions(); }}
+            style={{ width: "100%", minHeight: 44, marginTop: 8, borderRadius: 12, border: "1px solid " + T.borderSoft, background: T.surfaceAlt, color: T.text, fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Ad privacy choices
+          </button>
+        )}
       </div>
     </div>
   );
@@ -14017,7 +14341,12 @@ function LabCraft(props) {
   var [cDone, setCDone] = useState(function() {
     try {
       var saved = localStorage.getItem("labcraft_v2_cdone");
-      return saved ? JSON.parse(saved) : [];
+      var ids = saved ? JSON.parse(saved) : [];
+      // Credit quests whose reaction is already in the discovery log
+      CHALLENGES.forEach(function(ch) {
+        if (log.indexOf(ch.target) !== -1 && ids.indexOf(ch.id) === -1) ids.push(ch.id);
+      });
+      return ids;
     } catch(e) { return []; }
   });
   var [timedBest, setTimedBest] = useState(function() {
@@ -14046,9 +14375,9 @@ function LabCraft(props) {
   }, [props.initialTab]);
   var [newAch, setNewAch] = useState(null);
   var [timedActive, setTimedActive] = useState(false);
-  var [showMegaFX, setShowMegaFX] = useState(false);
+  var [showMegaFX, setShowMegaFX] = useState(props.initialModal === "megafx");
   var showMegaFXRef = useRef(showMegaFX);
-  var [showScientistID, setShowScientistID] = useState(false);
+  var [showScientistID, setShowScientistID] = useState(props.initialModal === "scientistId");
   var showScientistIDRef = useRef(showScientistID);
   useEffect(function() { showScientistIDRef.current = showScientistID; }, [showScientistID]);
   useEffect(function() { showMegaFXRef.current = showMegaFX; }, [showMegaFX]);
@@ -14065,6 +14394,8 @@ function LabCraft(props) {
   var [calcInitialTool, setCalcInitialTool] = useState("flame");
   var [levelUpInfo, setLevelUpInfo] = useState(null);
   var [showSettings, setShowSettings] = useState(false);
+  var showSettingsRef = useRef(false);
+  useEffect(function() { showSettingsRef.current = showSettings; }, [showSettings]);
   var [lastExp, setLastExp] = useState(function() { return loadLastExperiment(); });
   var [tourActive, setTourActive] = useState(false);
   var [tourStep, setTourStep] = useState(0);
@@ -14079,7 +14410,7 @@ function LabCraft(props) {
   useEffect(function() {
     var completed = false;
     try { completed = localStorage.getItem(TOUR_STORAGE_KEY) === "true"; } catch (e) {}
-    if (!completed) {
+    if (!completed && !props.initialModal) {
       var timer = setTimeout(function() {
         setTab("lab");
         setTourStep(0);
@@ -14157,7 +14488,8 @@ function LabCraft(props) {
 
   function awardXP(amount, uniqueKey, reason) {
     if (!amount || amount <= 0) return;
-    setCareer(function(prev) {
+    setCareer(function(current) {
+      var prev = withDailyActivity(current);
       var awarded = prev.awardedKeys || {};
       if (uniqueKey && awarded[uniqueKey]) return prev;
       var oldRank = getRankForXP(prev.xp).current;
@@ -14182,7 +14514,8 @@ function LabCraft(props) {
     var clamped = Math.max(1, Math.min(3, stars || 1));
     var xpMap = { 1: 40, 2: 70, 3: 100 };
     var targetXp = xpMap[clamped] || 40;
-    setCareer(function(prev) {
+    setCareer(function(current) {
+      var prev = withDailyActivity(current);
       var camp = Object.assign({}, prev.campaign || {});
       var prevRec = camp[missionId] || { stars: 0 };
       var prevXp = prevRec.stars ? (xpMap[prevRec.stars] || 0) : 0;
@@ -14234,7 +14567,8 @@ function LabCraft(props) {
 
   function markDailyBonusDone() {
     var today = getTodayDateKey();
-    setCareer(function(prev) {
+    setCareer(function(current) {
+      var prev = withDailyActivity(current);
       var dc = Object.assign({ date: today, bonusDone: false, dailyMissionDone: false, streak: 0, lastCompletedDate: "" }, prev.dailyChecklist || {});
       if (dc.date !== today) {
         dc = { date: today, bonusDone: false, dailyMissionDone: false, streak: dc.streak || 0, lastCompletedDate: dc.lastCompletedDate || "" };
@@ -14336,6 +14670,7 @@ function LabCraft(props) {
 
   useEffect(function() {
     return window.pushBackHandler(function() {
+      if (showSettingsRef.current) { setShowSettings(false); return true; }
       if (viewLogItemRef.current) { setViewLogItem(null); return true; }
       if (showScientistIDRef.current) { setShowScientistID(false); return true; }
       if (showMegaFXRef.current) { setShowMegaFX(false); return true; }
@@ -14382,9 +14717,12 @@ function LabCraft(props) {
 
   var hints = bench.length === 1 ? RXN.filter(function(r){return r.r.indexOf(bench[0].id)!==-1}).map(function(r){return r.r[0]===bench[0].id?r.r[1]:r.r[0]}) : [];
 
-  function addItem(item) {
-    if (bench.length >= 2 || bench.find(function(b){return b.id===item.id})) return;
-    var nextBench = bench.concat(item);
+  // replaceLast: swap out the second chemical when the bench is already full
+  function addItem(item, replaceLast) {
+    if ((bench.length >= 2 && !replaceLast) || bench.find(function(b){return b.id===item.id})) return;
+    var nextBench = bench.slice(0, 1).concat(item);
+    runIdRef.current++;
+    setRunning(false);
     setBench(nextBench);
     setResult(null); setDone(false);
     if (soundOn) playBeep("tick");
@@ -14402,11 +14740,17 @@ function LabCraft(props) {
   }
 
   function removeItem(id) {
+    runIdRef.current++;
     setBench(function(p){return p.filter(function(b){return b.id!==id})});
-    setResult(null); setDone(false);
+    setResult(null); setDone(false); setRunning(false); setTourWaitingRxn(false);
   }
 
-  function clearAll() { setBench([]); setResult(null); setDone(false); setRunning(false); }
+  // Bumped whenever the bench changes, so a reaction still running is dropped instead of landing later
+  var runIdRef = useRef(0);
+  function clearAll() {
+    runIdRef.current++;
+    setBench([]); setResult(null); setDone(false); setRunning(false); setTourWaitingRxn(false);
+  }
 
   function runExperiment() {
     if (running) return;
@@ -14453,10 +14797,11 @@ function LabCraft(props) {
         setTimeout(function(){emit("#ffcc00","explode",10)}, 650);
       }
     }
+    var runId = ++runIdRef.current;
     setTimeout(function() {
+      if (runId !== runIdRef.current) return;
       setRunning(false); setDone(true); setResult(rxn);
       var key = rxn.r.slice().sort().join("+");
-      var isNew = log.indexOf(key) === -1;
       setLog(function(prev){return prev.indexOf(key)!==-1?prev:prev.concat(key)});
       var mc = CHALLENGES.filter(function(ch){return ch.target===key}).map(function(ch){return ch.id});
       if (mc.length) setCDone(function(prev){var n=prev.slice();mc.forEach(function(id){if(n.indexOf(id)===-1)n.push(id)});return n});
@@ -14464,9 +14809,8 @@ function LabCraft(props) {
 
       // Phase 3: Unified XP + Safety Bonus + Chapter 1 Campaign Completion
       var isHazardRxn = rxn.type === "violent" || rxn.anim === "explode" || (rxn.safety || "").toLowerCase().indexOf("corrosive") !== -1;
-      if (isNew) {
-        awardXP(40, "rxn:" + key, "Discovered " + rxn.name);
-      }
+      // The key limits XP to the first discovery; repeats still count for the daily streak
+      awardXP(40, "rxn:" + key, "Discovered " + rxn.name);
       if (isHazardRxn && career.ppeEnabled) {
         awardXP(15, "ppe_rxn:" + key, "Safety First PPE Bonus");
       }
@@ -14497,13 +14841,21 @@ function LabCraft(props) {
   function startTimed() { preloadInterstitial(); setTimedActive(true); setTimedTime(60); setTimedFound([]); clearAll(); }
 
   function resetProgress() {
-    if (window.confirm("Are you sure you want to reset all discovered reactions and progress?")) {
+    if (window.confirm("Are you sure you want to reset all progress? This clears 2D and 3D Lab discoveries, XP, quests and Chemle stats.")) {
       setLog([]);
       setCDone([]);
       setTimedBest(null);
       localStorage.removeItem("labcraft_v2_log");
       localStorage.removeItem("labcraft_v2_cdone");
       localStorage.removeItem("labcraft_v2_timed_best");
+      setRealFound([]);
+      setActiveMission(null);
+      localStorage.removeItem("labcraft_reallab_found");
+      localStorage.removeItem("labcraft_chemle_stats");
+      localStorage.removeItem("labcraft_explosions_count");
+      Object.keys(localStorage).forEach(function(k) {
+        if (k.indexOf("labcraft_chemle_day_") === 0) localStorage.removeItem(k);
+      });
       localStorage.removeItem(CAREER_STORAGE_KEY);
       setCareer(loadCareerState());
       playBeep("tick");
@@ -14548,8 +14900,8 @@ function LabCraft(props) {
   return (
     <div className={shakeLab ? "hazard-shake" : ""} style={{ minHeight:"100vh",background:T.bg,fontFamily:T.fontSans,color:T.text,paddingBottom:82 }}>
       {toastMsg && (
-        <div style={{
-          position:"fixed", bottom:82, left:"50%", transform:"translateX(-50%)", zIndex:300,
+        <div data-dark="1" style={{
+          position:"fixed", bottom:82, left:"50%", transform:"translateX(-50%)", zIndex:10060,
           background:"rgba(15,23,42,0.94)", color:"#eef2ff",
           border:"1px solid rgba(0,230,118,0.45)",
           borderRadius:999, padding:"8px 16px", fontSize:12, fontWeight:700,
@@ -14562,7 +14914,7 @@ function LabCraft(props) {
         </div>
       )}
       {careerToast && (
-        <div style={{ position:"fixed",top:58,left:"50%",transform:"translateX(-50%)",zIndex:9970,background:"rgba(6,12,24,0.94)",border:"1.5px solid #00e676",borderRadius:99,padding:"7px 16px",fontSize:12,fontWeight:900,color:"#00e676",boxShadow:"0 6px 24px rgba(0,230,118,0.3)",whiteSpace:"nowrap",animation:"toastPop 0.25s ease-out" }}>
+        <div data-dark="1" style={{ position:"fixed",top:58,left:"50%",transform:"translateX(-50%)",zIndex:9970,background:"rgba(6,12,24,0.94)",border:"1.5px solid #00e676",borderRadius:99,padding:"7px 16px",fontSize:12,fontWeight:900,color:"#00e676",boxShadow:"0 6px 24px rgba(0,230,118,0.3)",whiteSpace:"nowrap",animation:"toastPop 0.25s ease-out" }}>
           {careerToast}
         </div>
       )}
@@ -14580,8 +14932,8 @@ function LabCraft(props) {
           <div style={{ minWidth:0 }}>
             <h1 style={{ fontSize:14.5,fontWeight:900,letterSpacing:"-0.02em",margin:0,background:"linear-gradient(90deg,#00e676,#38bdf8)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>Lab Craft</h1>
             <div style={{ display:"flex",alignItems:"center",gap:5,marginTop:1 }}>
-              <span className="font-mono tabular-nums" style={{ fontSize:9.5,fontWeight:800,color:"#fbbf24",background:"rgba(251,191,36,0.14)",border:"1px solid rgba(251,191,36,0.32)",padding:"0px 5px",borderRadius:999,whiteSpace:"nowrap" }}>🔥 {getEffectiveStreak(career)}</span>
-              <span className="font-mono tabular-nums" style={{ fontSize:9.5,fontWeight:700,color:"#38bdf8",background:"rgba(56,189,248,0.12)",padding:"0px 6px",borderRadius:999,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>Lv.{rankInfo.current.level} • {career.xp} XP</span>
+              <span className="font-mono tabular-nums" style={{ fontSize:11,fontWeight:800,color:"#fbbf24",background:"rgba(251,191,36,0.14)",border:"1px solid rgba(251,191,36,0.32)",padding:"0px 5px",borderRadius:999,whiteSpace:"nowrap" }}>🔥 {getEffectiveStreak(career)}</span>
+              <span className="font-mono tabular-nums" style={{ fontSize:11,fontWeight:700,color:"#38bdf8",background:"rgba(56,189,248,0.12)",padding:"0px 6px",borderRadius:999,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>Lv.{rankInfo.current.level} • {career.xp} XP</span>
             </div>
           </div>
         </div>
@@ -14786,22 +15138,22 @@ function LabCraft(props) {
           <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:12 }}>
             <div className="font-mono tabular-nums" style={{ width:46,height:46,borderRadius:"50%",background:"linear-gradient(135deg,#00e676,#0ea5e9)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",flexShrink:0,boxShadow:"0 0 18px rgba(0,230,118,0.38)" }}>
               <span style={{ fontSize:17,fontWeight:900,color:"#04120a",lineHeight:1 }}>{result.score}</span>
-              <span style={{ fontSize:8,fontWeight:800,color:"#04120a",opacity:0.8 }}>PTS</span>
+              <span style={{ fontSize:11,fontWeight:800,color:"#04120a",opacity:0.8 }}>PTS</span>
             </div>
             <div style={{ minWidth:0,flex:1 }}>
               <h2 style={{ fontSize:16,fontWeight:800,letterSpacing:"-0.01em",margin:0,color:T.text }}>{result.name}</h2>
-              <div style={{ display:"inline-block",fontSize:10,padding:"2px 8px",borderRadius:999,marginTop:4,background:result.color+"1c",color:result.color,border:"1px solid "+result.color+"44",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.04em" }}>{result.type.replace("_"," ")}</div>
+              <div style={{ display:"inline-block",fontSize:11,padding:"2px 8px",borderRadius:999,marginTop:4,background:result.color+"1c",color:result.color,border:"1px solid "+result.color+"44",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.04em" }}>{result.type.replace("_"," ")}</div>
             </div>
           </div>
 
           <div style={{ background:"rgba(0,230,118,.07)",border:"1px solid rgba(0,230,118,.22)",borderRadius:12,padding:"10px 12px",marginBottom:10 }}>
             <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4 }}>
-              <span style={{ fontSize:10,color:"#00e676",fontWeight:800,letterSpacing:"0.08em" }}>CHEMICAL EQUATION</span>
+              <span style={{ fontSize:11,color:"#00e676",fontWeight:800,letterSpacing:"0.08em" }}>CHEMICAL EQUATION</span>
               <button
                 onClick={function(){ copyEquation(result.eq); }}
                 style={{
                   display:"inline-flex",alignItems:"center",gap:4,
-                  padding:"3px 8px",borderRadius:999,fontSize:10,fontWeight:700,
+                  padding:"3px 8px",borderRadius:999,fontSize:11,fontWeight:700,
                   cursor:"pointer",fontFamily:"inherit",
                   background:eqCopied?"rgba(0,230,118,0.22)":"rgba(255,255,255,0.08)",
                   border:"1px solid "+(eqCopied?"#00e676":"rgba(0,230,118,0.3)"),
@@ -14824,7 +15176,7 @@ function LabCraft(props) {
                 backgroundSize:"14px 14px",
                 border:"1px solid "+T.borderSoft,borderRadius:12,padding:10,marginBottom:10
               }}>
-                <div style={{ fontSize:10,color:"#38bdf8",fontWeight:800,letterSpacing:"0.08em",marginBottom:6 }}>MOLECULAR STRUCTURE</div>
+                <div style={{ fontSize:11,color:"#38bdf8",fontWeight:800,letterSpacing:"0.08em",marginBottom:6 }}>MOLECULAR STRUCTURE</div>
                 <div style={{ display:"flex",justifyContent:"center",gap:16,flexWrap:"wrap" }}>
                   {prods.slice(0,3).map(function(p,i) {
                     return <MoleculeView key={i} molKey={p} T={T}/>;
@@ -14837,17 +15189,17 @@ function LabCraft(props) {
           <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10 }}>
             <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:10,padding:"8px 10px",textAlign:"center" }}>
               <div style={{ fontSize:16 }}>{result.temp==="exo"?"🔥":result.temp==="endo"?"❄️":"⚖️"}</div>
-              <div style={{ fontSize:10,fontWeight:800,marginTop:2,color:result.temp==="exo"?"#fb923c":result.temp==="endo"?"#38bdf8":T.textDim }}>{result.temp==="exo"?"EXOTHERMIC":result.temp==="endo"?"ENDOTHERMIC":"NEUTRAL"}</div>
+              <div style={{ fontSize:11,fontWeight:800,marginTop:2,color:result.temp==="exo"?"#fb923c":result.temp==="endo"?"#38bdf8":T.textDim }}>{result.temp==="exo"?"EXOTHERMIC":result.temp==="endo"?"ENDOTHERMIC":"NEUTRAL"}</div>
             </div>
             <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:10,padding:"8px 10px",textAlign:"center" }}>
               <div className="font-mono" style={{ fontSize:13,color:scol(result.speed),fontWeight:800 }}>{sdots(result.speed)}</div>
-              <div style={{ fontSize:10,fontWeight:800,color:scol(result.speed),marginTop:2 }}>{result.speed.toUpperCase()}</div>
+              <div style={{ fontSize:11,fontWeight:800,color:scol(result.speed),marginTop:2 }}>{result.speed.toUpperCase()}</div>
             </div>
           </div>
 
           {result.pH !== null && <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:10,padding:"9px 11px",marginBottom:10 }}>
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6 }}>
-              <span style={{ fontSize:10,fontWeight:800,color:T.textDim,letterSpacing:"0.06em" }}>pH SPECTRUM</span>
+              <span style={{ fontSize:11,fontWeight:800,color:T.textDim,letterSpacing:"0.06em" }}>pH SPECTRUM</span>
               <span className="font-mono tabular-nums" style={{ fontSize:11,color:pHColor(result.pH),fontWeight:800 }}>pH {result.pH} • {pHLabel(result.pH)}</span>
             </div>
             <div style={{ height:8,borderRadius:999,background:"linear-gradient(90deg,#ff1744,#ff5722,#ffab00,#cddc39,#76ff03,#00e5ff,#2979ff,#7c4dff)",position:"relative" }}>
@@ -14856,11 +15208,11 @@ function LabCraft(props) {
           </div>}
 
           <div style={{ background:T.surfaceAlt,border:"1px solid "+T.borderSoft,borderRadius:10,padding:"9px 11px",marginBottom:8 }}>
-            <div style={{ fontSize:10,fontWeight:800,color:"#38bdf8",letterSpacing:"0.06em" }}>WHAT HAPPENED?</div>
+            <div style={{ fontSize:11,fontWeight:800,color:"#38bdf8",letterSpacing:"0.06em" }}>WHAT HAPPENED?</div>
             <p style={{ fontSize:12.5,color:T.text,lineHeight:1.48,margin:"3px 0 0" }}>{result.explain}</p>
           </div>
           <div style={{ background:"rgba(251,191,36,.07)",border:"1px solid rgba(251,191,36,.22)",borderRadius:10,padding:"9px 11px",marginBottom:12 }}>
-            <div style={{ fontSize:10,color:"#fbbf24",fontWeight:800,letterSpacing:"0.06em" }}>FUN FACT</div>
+            <div style={{ fontSize:11,color:"#fbbf24",fontWeight:800,letterSpacing:"0.06em" }}>FUN FACT</div>
             <p style={{ fontSize:12.5,color:T.text,lineHeight:1.48,margin:"3px 0 0" }}>{result.fact}</p>
           </div>
           <div style={{ display:"flex",gap:8 }}>
@@ -14912,15 +15264,15 @@ function LabCraft(props) {
         <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:14 }}>
           <div style={{ background:"rgba(0,230,118,.06)",border:"1px solid rgba(0,230,118,.15)",borderRadius:10,padding:12,textAlign:"center" }}>
             <div style={{ fontSize:24,fontWeight:900,color:"#00e676" }}>{totalScore}</div>
-            <div style={{ fontSize:10,color:T.textDim }}>SCORE</div>
+            <div style={{ fontSize:11,color:T.textDim }}>SCORE</div>
           </div>
           <div style={{ background:"rgba(64,196,255,.06)",border:"1px solid rgba(64,196,255,.15)",borderRadius:10,padding:12,textAlign:"center" }}>
             <div style={{ fontSize:24,fontWeight:900,color:"#40c4ff" }}>{log.length}</div>
-            <div style={{ fontSize:10,color:T.textDim }}>REACTIONS</div>
+            <div style={{ fontSize:11,color:T.textDim }}>REACTIONS</div>
           </div>
           <div style={{ background:"rgba(255,215,0,.06)",border:"1px solid rgba(255,215,0,.15)",borderRadius:10,padding:12,textAlign:"center" }}>
             <div style={{ fontSize:24,fontWeight:900,color: T.isLight ? "#b45309" : "#ffd700" }}>{earnedAch.length}</div>
-            <div style={{ fontSize:10,color:T.textDim }}>BADGES</div>
+            <div style={{ fontSize:11,color:T.textDim }}>BADGES</div>
           </div>
         </div>
 
@@ -14950,7 +15302,7 @@ function LabCraft(props) {
             >
               <span>💥</span>
               <span>Mega FX Studio</span>
-              <span style={{ fontSize:8,background:"#ff1744",color:"#fff",padding:"1px 4px",borderRadius:4,fontWeight:900 }}>VIRAL</span>
+              <span style={{ fontSize:11,background:"#ff1744",color:"#fff",padding:"1px 4px",borderRadius:4,fontWeight:900 }}>VIRAL</span>
             </button>
           </div>
           {!timedActive && <button onClick={function(){startTimed();setTab("lab")}} style={{ width:"100%",padding:10,background:"linear-gradient(135deg,#ffd700,#ff9100)",border:"none",borderRadius:8,fontSize:14,fontWeight:800,color:"#000",cursor:"pointer",fontFamily:"inherit" }}>START 60s CHALLENGE</button>}
@@ -15012,6 +15364,7 @@ function LabCraft(props) {
       {/* Mad Scientist ID Card Modal */}
       {showScientistID && (
         <MadScientistIDModal
+          showToast={showToast}
           onClose={function(){setShowScientistID(false);}}
           unlockedReactions={log}
           career={career}
@@ -15109,7 +15462,7 @@ function LabCraft(props) {
               }}
             >
               <LabIcon name={grp.icon} size={19} color={isActive ? activeColor : inactiveColor} glow={isActive ? (T.isLight ? "rgba(2,132,199,0.25)" : "rgba(56,189,248,0.5)") : false} />
-              <span style={{ fontSize:10, fontWeight:isActive?800:600, letterSpacing:"0.02em", marginTop:2, whiteSpace:"nowrap" }}>{grp.label}</span>
+              <span style={{ fontSize:11, fontWeight:isActive?800:600, letterSpacing:"0.02em", marginTop:2, whiteSpace:"nowrap" }}>{grp.label}</span>
             </button>
           );
         })}
@@ -15164,7 +15517,7 @@ function MainMenu(props) {
   var tagPill = function(label, color) {
     return (
       <span style={{
-        fontSize: 9,
+        fontSize: 11,
         fontWeight: 800,
         letterSpacing: "0.06em",
         color: color,
@@ -15191,7 +15544,7 @@ function MainMenu(props) {
         }}>
           <div style={{ display:"flex", alignItems:"center", gap:8, minWidth:0, flex:1 }}>
             <span style={{
-              fontSize:10, fontWeight:800, letterSpacing:"0.04em",
+              fontSize:11, fontWeight:800, letterSpacing:"0.04em",
               color:"#00e676", background:"rgba(0,230,118,0.14)",
               border:"1px solid rgba(0,230,118,0.35)",
               padding:"3px 8px", borderRadius:999, whiteSpace:"nowrap"
@@ -15259,7 +15612,7 @@ function MainMenu(props) {
                     border:"1px solid rgba(0,230,118,0.4)",
                     display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center"
                   }}>
-                    <span className="font-mono tabular-nums" style={{ fontSize:8, fontWeight:700, color:"#00e676", lineHeight:1 }}>{spot.element.n}</span>
+                    <span className="font-mono tabular-nums" style={{ fontSize:11, fontWeight:700, color:"#00e676", lineHeight:1 }}>{spot.element.n}</span>
                     <span className="font-mono" style={{ fontSize:15, fontWeight:900, color:T.text, lineHeight:1.1 }}>{spot.element.sym}</span>
                   </div>
                   <div style={{ minWidth:0, flex:1 }}>
@@ -15484,7 +15837,7 @@ function ProUpgradeModal(props) {
 
   return (
     <div
-      style={{ position:"fixed",inset:0,zIndex:10050,background:"rgba(3,5,14,0.92)",backdropFilter:"blur(10px)",display:"flex",alignItems:"center",justifyContent:"center",padding:14,overflowY:"auto",fontFamily:"'SF Mono','Fira Code','Courier New',monospace" }}
+      style={{ position:"fixed",inset:0,zIndex:10050,background:"rgba(3,5,14,0.92)",backdropFilter:"blur(10px)",display:"flex",alignItems:"center",justifyContent:"center",padding:14,overflowY:"auto",fontFamily:"var(--font-mono)" }}
       onClick={props.onClose}
     >
       <div
@@ -15542,13 +15895,13 @@ function ProUpgradeModal(props) {
               }}
             >
               <div>
-                <div style={{ fontSize:10,fontWeight:900,color:"#00e5ff",letterSpacing:0.8 }}>MONTHLY SUBSCRIPTION</div>
+                <div style={{ fontSize:11,fontWeight:900,color:"#00e5ff",letterSpacing:0.8 }}>MONTHLY SUBSCRIPTION</div>
                 <div style={{ fontSize:14,fontWeight:900,marginTop:2 }}>Lab Craft PRO Monthly</div>
-                <div style={{ fontSize:10,color:dim,marginTop:2 }}>Auto-renews monthly • Cancel anytime</div>
+                <div style={{ fontSize:11,color:dim,marginTop:2 }}>Auto-renews monthly • Cancel anytime</div>
               </div>
               <div style={{ textAlign:"right",flexShrink:0 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:"#00e5ff" }}>{monthlyPrice}</div>
-                <div style={{ fontSize:10,color:dim }}>/ month</div>
+                <div style={{ fontSize:11,color:dim }}>/ month</div>
               </div>
             </div>
 
@@ -15562,17 +15915,17 @@ function ProUpgradeModal(props) {
                 display:"flex",justifyContent:"space-between",alignItems:"center",gap:10
               }}
             >
-              <span style={{ position:"absolute",top:-9,right:12,background:"linear-gradient(135deg,#ffd700,#ff9100)",color:"#000",fontSize:9,fontWeight:900,padding:"2px 8px",borderRadius:10 }}>
+              <span style={{ position:"absolute",top:-9,right:12,background:"linear-gradient(135deg,#ffd700,#ff9100)",color:"#000",fontSize:11,fontWeight:900,padding:"2px 8px",borderRadius:10 }}>
                 BEST VALUE • ONE-TIME
               </span>
               <div>
-                <div style={{ fontSize:10,fontWeight:900,color:"#ffd700",letterSpacing:0.8 }}>ONE-TIME PURCHASE</div>
+                <div style={{ fontSize:11,fontWeight:900,color:"#ffd700",letterSpacing:0.8 }}>ONE-TIME PURCHASE</div>
                 <div style={{ fontSize:14,fontWeight:900,marginTop:2 }}>Lifetime Pro Unlock</div>
-                <div style={{ fontSize:10,color:dim,marginTop:2 }}>Pay once, keep Ad-Free forever</div>
+                <div style={{ fontSize:11,color:dim,marginTop:2 }}>Pay once, keep Ad-Free forever</div>
               </div>
               <div style={{ textAlign:"right",flexShrink:0 }}>
                 <div style={{ fontSize:18,fontWeight:900,color:"#ffd700" }}>{lifetimePrice}</div>
-                <div style={{ fontSize:10,color:dim }}>one-time</div>
+                <div style={{ fontSize:11,color:dim }}>one-time</div>
               </div>
             </div>
 
@@ -15599,7 +15952,7 @@ function ProUpgradeModal(props) {
           >
             🔄 Restore Purchase
           </button>
-          <span style={{ fontSize:9.5,color:dim,textAlign:"right" }}>
+          <span style={{ fontSize:11,color:dim,textAlign:"right" }}>
             Billed securely via Google Play
           </span>
         </div>
@@ -15610,7 +15963,7 @@ function ProUpgradeModal(props) {
 
 function LoadingDialog(props) {
   return (
-    <div style={{ position:"fixed",inset:0,background:"rgba(6,7,16,.92)",backdropFilter:"blur(4px)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"'Courier New',monospace",zIndex:10000 }}>
+    <div style={{ position:"fixed",inset:0,background:"rgba(6,7,16,.92)",backdropFilter:"blur(4px)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"var(--font-mono)",zIndex:10000 }}>
       <div style={{ width:48,height:48,border:"3px solid rgba(0,230,118,.15)",borderTopColor:"#00e676",borderRadius:"50%",animation:"spin 1s linear infinite" }}/>
       <div style={{ marginTop:18,fontSize:15,fontWeight:700,color:"#00e676",letterSpacing:2 }}>{props.message || "LOADING..."}</div>
       {props.sub && <div style={{ marginTop:6,fontSize:12,color:"#7a8599",letterSpacing:1 }}>{props.sub}</div>}
@@ -15705,6 +16058,8 @@ function App() {
 
   useEffect(function() {
     try { localStorage.setItem("labcraft_v2_theme", theme); } catch(e){}
+    // Drives the readable light-mode text colours in index.html
+    document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
   const screenRef = useRef(screen);
@@ -15713,12 +16068,13 @@ function App() {
   useEffect(function() {
     return window.pushBackHandler(function() {
       var s = screenRef.current;
-      if (s === "lab") { setScreen("menu"); return true; }
+      if (s === "lab") { setInitialModal(null); setScreen("menu"); return true; }
       return false;
-    });
+    }, true);
   }, []);
 
   const [initialTab, setInitialTab] = useState("lab");
+  const [initialModal, setInitialModal] = useState(null);
 
   const handlePlay = useCallback(function() {
     setInitialTab("lab");
@@ -15728,21 +16084,21 @@ function App() {
     }, 50);
   }, []);
 
-        const handleOpenScientistID = useCallback(function() {
+  const handleOpenScientistID = useCallback(function() {
+    setInitialModal("scientistId");
     setInitialTab("lab");
     setScreen("loading");
     setTimeout(function() {
       setScreen("lab");
-      if (typeof window._openScientistID === "function") window._openScientistID();
     }, 50);
   }, []);
 
   const handleOpenMegaFX = useCallback(function() {
+    setInitialModal("megafx");
     setInitialTab("lab");
     setScreen("loading");
     setTimeout(function() {
       setScreen("lab");
-      if (typeof window._openMegaFX === "function") window._openMegaFX();
     }, 50);
   }, []);
 
@@ -15820,6 +16176,7 @@ function App() {
           theme={theme}
           setTheme={setTheme}
           initialTab={initialTab}
+          initialModal={initialModal}
           isPro={!!billingState.isPro}
           billingState={billingState}
           onOpenPro={handleOpenPro}
@@ -15839,6 +16196,26 @@ function App() {
   );
 }
 
+/* Shows a recovery screen instead of a blank page when a render fails */
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error, info) { console.error("Lab Craft render error", error, info && info.componentStack); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" style={{ minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:14,padding:24,textAlign:"center",background:"#050811",color:"#eef2ff",fontFamily:"var(--font-sans)" }}>
+        <div style={{ fontSize:18,fontWeight:800 }}>Something went wrong in the lab</div>
+        <div style={{ fontSize:14,color:"#94a3b8" }}>Your saved progress is safe. Reload to continue.</div>
+        <button onClick={function(){ window.location.reload(); }} style={{ minHeight:48,padding:"0 24px",borderRadius:12,border:"none",background:"#00e676",color:"#04120a",fontSize:15,fontWeight:800,fontFamily:"inherit" }}>Reload</button>
+      </div>
+    );
+  }
+}
+
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(React.createElement(App));
+root.render(<AppErrorBoundary><App /></AppErrorBoundary>);
 

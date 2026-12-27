@@ -1,23 +1,32 @@
 package com.royals.labcraft
 
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Base64
+import android.util.Log
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -26,7 +35,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.gms.ads.AdError
-import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
@@ -35,9 +43,14 @@ import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.google.android.ump.ConsentInformation
+import com.google.android.ump.ConsentRequestParameters
+import com.google.android.ump.FormError
+import com.google.android.ump.UserMessagingPlatform
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
@@ -67,9 +80,22 @@ class MainActivity : AppCompatActivity() {
 
     private val interstitialShowPending = AtomicBoolean(false)
 
+    private lateinit var consentInformation: ConsentInformation
+    private var isConsentRequestInFlight = false
+    private var isConsentUnavailable = false
+    private var hasStartedMobileAds = false
+    private var bannerAdWidthDp = 0
+    private var isRendererGone = false
+
     private val handler = Handler(Looper.getMainLooper())
 
     companion object {
+        private const val TAG = "LabCraft"
+        private const val RENDERER_LOSS_WINDOW_MS = 30_000L
+
+        // Survives recreate(), so repeated renderer crashes do not loop
+        private var lastRendererLossElapsedMs = 0L
+
         private const val MAX_NETWORK_RETRY_ATTEMPTS = 3
         private const val BASE_NETWORK_RETRY_DELAY_MS = 30_000L
         private const val NO_FILL_COOLDOWN_MS = 180_000L
@@ -80,6 +106,24 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun exitApp() {
             runOnUiThread { finish() }
+        }
+
+        /** Call from JS: window.Android.isPrivacyOptionsRequired() */
+        @JavascriptInterface
+        fun isPrivacyOptionsRequired(): Boolean {
+            return consentInformation.privacyOptionsRequirementStatus ==
+                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+        }
+
+        /** Call from JS: window.Android.showPrivacyOptions() */
+        @JavascriptInterface
+        fun showPrivacyOptions() {
+            runOnUiThread {
+                UserMessagingPlatform.showPrivacyOptionsForm(this@MainActivity) { formError ->
+                    if (formError != null) Log.w(TAG, "Privacy options: ${formError.message}")
+                    startAdsIfAllowed()
+                }
+            }
         }
 
         /** Call from JS: window.Android.isProUser() */
@@ -215,6 +259,38 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun isNativeSharingSupported(): Boolean = true
 
+        /**
+         * Call from JS: window.Android.saveImage(base64Data, fileName).
+         * Saves a PNG to Pictures/LabCraft. Returns false when the caller should fall back
+         * to sharing (Android 9 and older would need the storage permission).
+         */
+        @JavascriptInterface
+        fun saveImage(base64Data: String, fileName: String): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            var uri: Uri? = null
+            return try {
+                val bytes = Base64.decode(base64Data.substringAfter(","), Base64.DEFAULT)
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/LabCraft")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                uri = contentResolver.insert(collection, values) ?: return false
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IOException("No output stream")
+                contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Saved to Gallery (LabCraft)", Toast.LENGTH_SHORT).show()
+                }
+                true
+            } catch (e: Exception) {
+                Log.w("LabCraft", "saveImage failed", e)
+                uri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+                false
+            }
+        }
+
         /** Call from JS: window.Android.shareImage(base64Data, caption, title) */
         @JavascriptInterface
         fun shareImage(base64Data: String, caption: String? = null, title: String? = null) {
@@ -287,6 +363,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consentInformation = UserMessagingPlatform.getConsentInformation(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -335,24 +412,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(12))
         )
 
-        bannerAdView = AdView(this).apply {
-            adUnitId = BuildConfig.BANNER_AD_UNIT_ID
-            setAdSize(getAdaptiveBannerAdSize())
-            adListener = object : AdListener() {
-                override fun onAdFailedToLoad(adError: LoadAdError) {
-                    // Rely on AdMob SDK's built-in refresh policy instead of manual retry storms
-                }
-            }
-        }
-        bannerContainer.addView(
-            bannerAdView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dpToPx(4)
-            }
-        )
+        attachBannerAdView()
 
         ViewCompat.setOnApplyWindowInsetsListener(bannerContainer) { view, windowInsets ->
             val safeInsets = windowInsets.getInsets(
@@ -370,13 +430,20 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
+        // Keep the web header clear of camera cutouts on edge-to-edge devices
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(cutout.left, cutout.top, cutout.right, 0)
+            windowInsets
+        }
+
         setContentView(container)
 
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = true
-            allowContentAccess = true
+            allowContentAccess = false
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
@@ -384,7 +451,7 @@ class MainActivity : AppCompatActivity() {
             useWideViewPort = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
 
         billingManager = BillingManager(
@@ -410,6 +477,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                recoverFromRendererLoss(view)
+                return true
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 notifyWebBillingState()
@@ -431,7 +503,52 @@ class MainActivity : AppCompatActivity() {
             }
         }, 1500L)
 
-        // Initialize Google Mobile Ads off the main thread to avoid competing with WebView Babel startup
+        requestAdConsent()
+    }
+
+    /** Ads start only once Google's consent SDK allows it; the form appears only where it is required. */
+    private fun requestAdConsent() {
+        if (isConsentRequestInFlight) return
+        isConsentRequestInFlight = true
+        consentInformation.requestConsentInfoUpdate(
+            this,
+            ConsentRequestParameters.Builder().build(),
+            {
+                if (isFinishing || isDestroyed) return@requestConsentInfoUpdate
+                if (billingManager.isPro) {
+                    // No ads are shown, so there is nothing to ask consent for
+                    isConsentRequestInFlight = false
+                    return@requestConsentInfoUpdate
+                }
+                UserMessagingPlatform.loadAndShowConsentFormIfRequired(this) { formError ->
+                    isConsentRequestInFlight = false
+                    if (formError != null) Log.w(TAG, "Consent form: ${formError.message}")
+                    startAdsIfAllowed()
+                }
+            },
+            { error ->
+                isConsentRequestInFlight = false
+                Log.w(TAG, "Consent update (${error.errorCode}): ${error.message}")
+                // Not a network problem: no consent message is set up in AdMob, so there is no form to wait for
+                if (error.errorCode != FormError.ErrorCode.INTERNET_ERROR &&
+                    error.errorCode != FormError.ErrorCode.TIME_OUT
+                ) {
+                    isConsentUnavailable = true
+                }
+                startAdsIfAllowed()
+            }
+        )
+        // Consent from an earlier session is enough to start without waiting for the update
+        startAdsIfAllowed()
+    }
+
+    private fun startAdsIfAllowed() {
+        if (isFinishing || isDestroyed || billingManager.isPro) return
+        if (!consentInformation.canRequestAds() && !isConsentUnavailable) return
+        if (hasStartedMobileAds) return
+        hasStartedMobileAds = true
+
+        // Initialize off the main thread to avoid competing with WebView startup
         Thread {
             MobileAds.initialize(this@MainActivity) {
                 runOnUiThread {
@@ -448,6 +565,49 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    private fun attachBannerAdView() {
+        val adSize = getAdaptiveBannerAdSize()
+        bannerAdWidthDp = adSize.width
+        bannerAdView = AdView(this).apply {
+            adUnitId = BuildConfig.BANNER_AD_UNIT_ID
+            setAdSize(adSize)
+            // Failed loads rely on AdMob's built-in refresh policy instead of manual retries
+        }
+        bannerContainer.addView(
+            bannerAdView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dpToPx(4)
+            }
+        )
+    }
+
+    /** Rotation, folding and split-screen no longer recreate the activity, so refit the banner here. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (getAdaptiveBannerAdSize().width == bannerAdWidthDp) return
+        bannerContainer.removeView(bannerAdView)
+        bannerAdView.destroy()
+        attachBannerAdView()
+        hasLoadedBannerOnce = false
+        applyProAdState(billingManager.isPro)
+    }
+
+    /** The WebView renderer died (usually low memory). Rebuild the screen; progress lives in localStorage. */
+    private fun recoverFromRendererLoss(view: WebView) {
+        isRendererGone = true
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+        if (isFinishing || isDestroyed) return
+        val now = SystemClock.elapsedRealtime()
+        val isRepeated = lastRendererLossElapsedMs > 0L &&
+            now - lastRendererLossElapsedMs < RENDERER_LOSS_WINDOW_MS
+        lastRendererLossElapsedMs = now
+        if (isRepeated) finish() else recreate()
     }
 
     private fun buildBillingStateJson(): String {
@@ -489,7 +649,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notifyWebBillingState() {
-        if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        if (!::webView.isInitialized || isRendererGone || isFinishing || isDestroyed) return
         val json = buildBillingStateJson()
         webView.evaluateJavascript(
             "if(typeof window.onLabCraftBillingUpdate==='function'){window.onLabCraftBillingUpdate($json);}",
@@ -498,7 +658,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notifyWebBillingEvent(status: String, message: String) {
-        if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        if (!::webView.isInitialized || isRendererGone || isFinishing || isDestroyed) return
         val payload = JSONObject().apply {
             put("status", status)
             put("message", message)
@@ -638,7 +798,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         isActivityResumed = false
         cancelPendingInterstitialRetry()
-        if (::webView.isInitialized) {
+        if (::webView.isInitialized && !isRendererGone) {
             webView.onPause()
         }
         bannerAdView.pause()
@@ -648,7 +808,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
-        if (::webView.isInitialized) {
+        if (::webView.isInitialized && !isRendererGone) {
             webView.onResume()
         }
         val isPro = ::billingManager.isInitialized && billingManager.isPro
@@ -669,6 +829,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        if (hasCompletedFirstResume && !isPro && !hasStartedMobileAds) requestAdConsent()
         if (hasCompletedFirstResume && ::billingManager.isInitialized) {
             billingManager.refreshPurchases(userInitiated = false)
         }
@@ -683,7 +844,7 @@ class MainActivity : AppCompatActivity() {
             billingManager.destroy()
         }
         bannerAdView.destroy()
-        webView.destroy()
+        if (!isRendererGone) webView.destroy()
         super.onDestroy()
     }
 }

@@ -38,6 +38,28 @@ Write-Host "==================================================" -ForegroundColor
 Write-Host "  🧪 ChemistryLab - Automated Build & Release   " -ForegroundColor Cyan
 Write-Host "==================================================" -ForegroundColor Cyan
 
+# Files this script regenerates and commits itself
+$ReleaseFiles = @('app/build.gradle', 'app/src/main/assets/app.bundle.js')
+
+function Assert-LastExit([string]$What) {
+    if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
+}
+
+# 0. A published tag must contain everything that goes into the build
+if (-not $SkipPush) {
+    $branch = git rev-parse --abbrev-ref HEAD
+    Assert-LastExit 'git rev-parse'
+    if ($branch -ne 'main') { throw "Releases are pushed from 'main', but the current branch is '$branch'." }
+
+    $dirty = @(git status --porcelain | Where-Object { $ReleaseFiles -notcontains $_.Substring(3).Trim('"') })
+    Assert-LastExit 'git status'
+    if ($dirty.Count -gt 0) {
+        Write-Host "`nUncommitted files that would be missing from the release:" -ForegroundColor Red
+        $dirty | Select-Object -First 20 | ForEach-Object { Write-Host "  $_" }
+        throw 'Commit or stash these files first, or use -SkipPush for a local build.'
+    }
+}
+
 # 1. Read current version from app/build.gradle
 $GradleFile = Join-Path $ProjectRoot "app\build.gradle"
 if (-not (Test-Path $GradleFile)) {
@@ -145,6 +167,11 @@ Write-Host "`nTarget Release:" -ForegroundColor Cyan
 Write-Host "  Version Name: $targetVersion" -ForegroundColor Green
 Write-Host "  Version Code: $targetCode" -ForegroundColor Green
 
+# An existing tag would not trigger the release workflow
+if (-not $SkipPush -and (git tag -l "v$targetVersion")) {
+    throw "Tag v$targetVersion already exists. Choose a new version name."
+}
+
 # 3. Update app/build.gradle if version changed
 if ($targetCode -ne $currentCode -or $targetVersion -ne $currentVersion) {
     Write-Host "`nUpdating app/build.gradle..." -ForegroundColor Yellow
@@ -155,6 +182,16 @@ if ($targetCode -ne $currentCode -or $targetVersion -ne $currentVersion) {
 }
 
 # 4. Run Build
+Write-Host "`nBuilding web bundle..." -ForegroundColor Cyan
+if (-not (Test-Path (Join-Path $ProjectRoot 'node_modules\.bin\esbuild.cmd'))) {
+    npm.cmd ci
+    Assert-LastExit 'npm ci'
+}
+npm.cmd test
+Assert-LastExit 'Web tests'
+npm.cmd run build:web
+Assert-LastExit 'Web bundle build'
+
 Write-Host "`nStarting Build: assembleRelease & bundleRelease..." -ForegroundColor Cyan
 $gradlewCmd = Join-Path $ProjectRoot "gradlew.bat"
 
@@ -208,27 +245,27 @@ if (-not $SkipPush) {
     Write-Host "`nGit Status & Publishing..." -ForegroundColor Cyan
     
     # Check if there are changes to commit
-    git add app/build.gradle
+    git add -- $ReleaseFiles
+    Assert-LastExit 'git add'
     $staged = git diff --cached --name-only
     
     if ($staged) {
         $commitMsg = "chore(release): bump version to v$targetVersion (build $targetCode)"
         Write-Host "Committing: $commitMsg" -ForegroundColor Yellow
         git commit -m $commitMsg
+        Assert-LastExit 'git commit'
     }
 
     $tagName = "v$targetVersion"
-    $existingTag = git tag -l $tagName
-    if ($existingTag) {
-        Write-Host "Tag $tagName already exists. Skipping local tag creation." -ForegroundColor DarkYellow
-    } else {
-        Write-Host "Creating Git tag: $tagName" -ForegroundColor Yellow
-        git tag -a $tagName -m "Release $tagName"
-    }
+    Write-Host "Creating Git tag: $tagName" -ForegroundColor Yellow
+    git tag -a $tagName -m "Release $tagName"
+    Assert-LastExit 'git tag'
 
-    Write-Host "Pushing to GitHub (origin main and tags)..." -ForegroundColor Yellow
+    Write-Host "Pushing to GitHub (origin main and $tagName)..." -ForegroundColor Yellow
     git push origin main
-    git push origin --tags
+    Assert-LastExit 'git push main'
+    git push origin $tagName
+    Assert-LastExit "git push $tagName"
 
     Write-Host "`n==================================================" -ForegroundColor Green
     Write-Host "  SUCCESS! Release $tagName Pushed to GitHub!  " -ForegroundColor Green

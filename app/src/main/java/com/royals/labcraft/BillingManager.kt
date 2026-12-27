@@ -262,13 +262,17 @@ class BillingManager(
 
             if (snapshot.isNotEmpty()) {
                 processIncomingPurchases(snapshot, notifySuccess = userInitiated)
-            } else if (bothOk) {
+            }
+            // A pending purchase alone does not keep an expired entitlement alive
+            if (snapshot.any { it.purchaseState == Purchase.PurchaseState.PURCHASED && it.isProProduct() }) return
+
+            if (bothOk) {
                 val wasPro = isPro
                 updateStoredEntitlement(false, "")
                 if (wasPro) {
                     mainHandler.post { onEntitlementChanged(false, "") }
                 }
-                if (userInitiated) {
+                if (userInitiated && snapshot.isEmpty()) {
                     postEvent("restore_empty", "No active Lab Craft PRO subscription or lifetime purchase found on this account.")
                 }
             } else if (userInitiated) {
@@ -446,6 +450,10 @@ class BillingManager(
             postEvent("pending", "Payment is pending confirmation. PRO will activate automatically once completed.")
         }
     }
+
+    private fun Purchase.isProProduct() =
+        products.contains(BuildConfig.PRO_LIFETIME_PRODUCT_ID) ||
+            products.contains(BuildConfig.PRO_MONTHLY_PRODUCT_ID)
 
     private fun updateStoredEntitlement(entitled: Boolean, plan: String) {
         isPro = entitled
