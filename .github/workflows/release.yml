@@ -207,6 +207,18 @@ jobs:
             echo "HAVE_PLAY_SECRET=false" >> $GITHUB_ENV
           fi
 
+      # Tag pushes go to internal testing unless the PLAY_TRACK variable says otherwise,
+      # or the tagged commit asks for production with "[play:production]" in its message
+      - name: Choose Google Play Track
+        env:
+          TRACK: ${{ inputs.play_track || vars.PLAY_TRACK || 'internal' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && git log -1 --format=%B | grep -qF '[play:production]'; then
+            TRACK="production"
+          fi
+          echo "PLAY_TRACK=$TRACK" >> $GITHUB_ENV
+          echo "Google Play track: $TRACK"
+
       - name: Upload to Google Play Store
         if: env.SHOULD_RELEASE == 'true' && env.HAVE_PLAY_SECRET == 'true'
         uses: r0adkll/upload-google-play@v1
@@ -214,8 +226,7 @@ jobs:
           serviceAccountJson: ${{ github.workspace }}/service-account.json
           packageName: com.royals.labcraft
           releaseFiles: release_assets/ChemistryLab-*.aab
-          # Tag pushes go to internal testing unless the PLAY_TRACK variable says otherwise
-          track: ${{ inputs.play_track || vars.PLAY_TRACK || 'internal' }}
+          track: ${{ env.PLAY_TRACK }}
           mappingFile: app/build/outputs/mapping/release/mapping.txt
           status: completed
 

@@ -4,7 +4,7 @@ Interactive chemistry lab simulator for Android featuring a full periodic table,
 
 - **App Name:** Lab Craft
 - **Package ID:** `com.royals.labcraft`
-- **Version:** `v2.9.2` (`versionCode 22`)
+- **Version:** `v2.10.0` (`versionCode 23`)
 - **Play Store:** https://play.google.com/store/apps/details?id=com.royals.labcraft
 
 ## Requirements & SDK Configuration
@@ -94,8 +94,8 @@ This outputs the minified bundle to `app/src/main/assets/app.bundle.js`. GitHub 
 #### Method 1: GitHub Actions
 1. **Automatic via Git Tag:**
    ```bash
-   git tag v2.9.2
-   git push origin v2.9.2
+   git tag v2.10.0
+   git push origin v2.10.0
    ```
    GitHub Actions builds signed `.apk` and `.aab` artifacts and attaches them to a GitHub Release.
 2. **Manual Trigger:**

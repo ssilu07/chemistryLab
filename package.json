@@ -1,7 +1,7 @@
 {
   "name": "labcraft-web",
   "private": true,
-  "version": "2.9.2",
+  "version": "2.10.0",
   "description": "Build-time JSX precompilation for Lab Craft Android WebView assets",
   "scripts": {
     "test": "node --test web/tests/app.test.js",
