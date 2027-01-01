@@ -1,0 +1,12 @@
+{
+  "name": "haldi-stain-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=iife --outfile=dist/bundle.js --loader:.woff2=dataurl --loader:.png=dataurl --loader:.json=json",
+    "audio": "python3 make_audio.py",
+    "render": "npm run build && node render.mjs"
+  },
+  "dependencies": { "three": "0.170.0", "@fontsource/poppins": "^5.0.0" },
+  "devDependencies": { "esbuild": "^0.24.0" }
+}
