@@ -1,0 +1,10 @@
+{
+  "name": "fitkari-pani-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=iife --outfile=dist/bundle.js --loader:.woff2=dataurl --loader:.png=dataurl",
+    "audio": "python3 make_audio.py",
+    "render": "npm run build && node render.mjs"
+  }
+}
